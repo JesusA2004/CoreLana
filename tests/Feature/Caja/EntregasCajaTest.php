@@ -77,7 +77,7 @@ it('recepción que coincide: cierra con efectivo final 0, mueve el efectivo a la
         ->and($corte->totales['efectivo_a_entregar'])->toBe('1500.00');
 
     // Pendiente de entrega: no admite operaciones ni puede abrirse otra sesión en la caja.
-    expect(fn () => E::movimiento($sesion, $this->cajero, TipoMovimientoCaja::IngresoPago, '1.00'))->toThrow(ErrorCaja::class);
+    expect(fn () => E::movimiento($sesion, $this->cajero, TipoMovimientoCaja::IngresoOtro, '1.00', extra: ['cuentaContrapartida' => '4.3.02']))->toThrow(ErrorCaja::class);
     expect(fn () => E::abrir($this->caja, $this->cajero))->toThrow(ErrorCaja::class, 'pendiente de entrega');
 
     $entrega = $this->entregas->recibir(E::entregaPendiente($sesion)->uuid, $this->coordinadora, E::conteoDe('1500.00'));

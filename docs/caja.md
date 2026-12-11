@@ -73,6 +73,23 @@ app(ServicioCaja::class)->cajaDeRuta($rutaId): ?Caja;
 5. Alerta: `corelana:caja:alertar-entregas` (programar cada 5 min) emite `caja.entrega_pendiente` (destinatarios: coordinadora, cajero, encargado) una vez por entrega pendiente más de N minutos (`configuraciones` clave `caja.entrega_alerta_minutos`, por omisión 30).
 6. Comprobantes `entrega_efectivo` y `recepcion_entrega` (PDF con firmas Entregó / Recibió, monto y desglose).
 
+## Operación continua (ADR 0006): un cobro nunca se rechaza por el estado de la caja
+
+**Decisión: sesión de continuidad** (no partida "efectivo por aplicar"). Es una sesión real
+(`es_continuidad = true`, `numero_ciclo` NULL, `sesion_origen_id` = la sesión normal en corte o
+pendiente de entrega, si la había). Se eligió porque reutiliza todo lo existente sin un segundo
+libro: saldo derivado de movimientos, contabilidad de Pagos/Desembolsos, conteo, entrega a la
+coordinadora, comprobantes, diferencias y auditoría. Una partida aparte exigiría duplicar el
+traslado a la siguiente sesión y su conciliación.
+
+- `ingreso_pago` y `desembolso_efectivo` (`ServicioCaja::CONTINUABLES`) que llegan a una sesión en corte, pendiente de entrega, cerrada o de otra fecha operativa se registran en la sesión de continuidad ABIERTA de la caja (se crea si no existe; índice único: una abierta por caja). El movimiento lleva `metadatos.continuidad = true`.
+- Cada registro emite `caja.cobro_en_continuidad` (destinatarios: supervisores y gerentes de sucursal con ámbito en la sucursal o la empresa, y el encargado). Abrirla emite `caja.sesion_continuidad_abierta`.
+- `ServicioCaja::sesionParaOperar(usuario, ?cajaUuid, ?sucursalId)`: la sesión normal abierta del día o la de continuidad. Pagos/Desembolsos/Sincronización deben usarla para cobros de campo.
+- **Caja provisional**: un usuario con `caja.efectivo.operar` pero sin caja asignada que cobra recibe una caja `es_provisional` (tipo gestor, móvil, encargado él mismo, sucursal de su asignación organizacional) y outbox `caja.caja_provisional_creada` para que el supervisor la regularice. Sin sucursal resoluble: 409 `caja.sin_sucursal` (la capa de sincronización retiene la operación en revisión).
+- La continuidad se cierra con el flujo normal (conteo → entrega TOTAL a la coordinadora → recibida → cerrada). Ese es el "siguiente entrega" de su efectivo. No toca el ciclo estricto: el trigger `caja_validar_sesion_nueva` exime a las sesiones de continuidad (excepción documentada) y los índices "una viva por caja/usuario" solo cuentan sesiones normales. Doble apertura y doble cierre normales siguen siendo imposibles.
+- Límites operativos (límite de efectivo, entrega pendiente demasiado tiempo, diferencias) solo alertan. En continuidad, un desembolso mayor al efectivo registrado se acepta con `alerta_efectivo_insuficiente` y outbox `caja.efectivo_insuficiente_continuidad`. En una sesión normal abierta se sigue rechazando: ahí el saldo es confiable.
+- Siguen rechazando: seguridad (sin `caja.efectivo.operar`: 403; las operaciones offline las retiene Sincronización), movimientos administrativos (`ingreso_otro`, egresos, depósitos) en sesiones no abiertas, y la política de la caja (`permite_pagos`/`permite_desembolsos`).
+
 ## Bóvedas, encargados y efectivo por persona
 
 - Bóveda = caja `tipo = boveda`: encargado + suplentes, límite de resguardo = `limite_efectivo` (alerta), saldo derivado de movimientos, arqueo de dos personas (quien cuenta + testigo, ambos `caja.boveda.arquear`). Traspasos bóveda→caja (transferencias, exige `caja.boveda.traspasar`), caja→bóveda (entregas), bóveda→banco (depósito, exige `caja.boveda.depositar`).

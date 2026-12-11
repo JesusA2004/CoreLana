@@ -46,6 +46,9 @@ final class ServicioCaja
         TipoMovimientoCaja::FondeoEntrada, TipoMovimientoCaja::RemesaSalida,
     ];
 
+    /** Operaciones de campo que NUNCA se rechazan por el estado de la caja (ADR 0006). */
+    public const CONTINUABLES = [TipoMovimientoCaja::IngresoPago, TipoMovimientoCaja::DesembolsoEfectivo];
+
     public function __construct(
         private readonly Autorizador $autorizador,
         private readonly Auditoria $auditoria,
@@ -79,7 +82,8 @@ final class ServicioCaja
                 ->where('tipo', $dto->tipo->value)
                 ->first();
             if ($existente !== null) {
-                if ($existente->sesion_id === $sesion->id && $existente->monto->isEqualTo($dto->monto) && $existente->medio === $dto->medio) {
+                // Misma caja (la repetición puede haberse registrado en su sesión de continuidad).
+                if ($existente->caja_id === $sesion->caja_id && $existente->monto->isEqualTo($dto->monto) && $existente->medio === $dto->medio) {
                     return $existente;
                 }
                 throw new ErrorCaja('origen_duplicado', 'El hecho de origen ya tiene un movimiento de caja con datos distintos.', [
@@ -88,14 +92,26 @@ final class ServicioCaja
             }
         }
 
-        self::exigirAbierta($sesion);
         $caja = $this->caja($sesion);
+        // Seguridad (sí rechaza): operar sesiones ajenas y manejar efectivo requieren permiso.
         $this->verificarOperador($sesion, $caja, $dto->usuario);
-        // Solo los roles que mueven efectivo (caja.efectivo.operar) operan efectivo; los administrativos no.
         if ($dto->medio->esEfectivo()) {
             $this->autorizador->verificar($dto->usuario, Permisos::EFECTIVO_OPERAR, $caja->ambito());
         }
-        if ($caja->requiere_ciclo_diario && $sesion->fecha_operativa->toDateString() < ServicioSesionesCaja::fechaOperativa($caja)->toDateString()) {
+
+        // ADR 0006: un cobro/desembolso de campo nunca se rechaza por el estado de la caja: si la
+        // sesión no está abierta (en corte, pendiente de entrega, cerrada) o es de otra fecha
+        // operativa, entra a la sesión de continuidad de la caja.
+        $origenSesion = null;
+        $continuable = in_array($dto->tipo, self::CONTINUABLES, true);
+        if ($continuable && ($sesion->estado !== EstadoSesionCaja::Abierta || ServicioContinuidadCaja::vencida($sesion, $caja))) {
+            $origenSesion = $sesion;
+            $sesion = app(ServicioContinuidadCaja::class)->sesionDeContinuidad($caja, $dto->usuario, $sesion, $sesion->estado !== EstadoSesionCaja::Abierta ? 'sesion_'.$sesion->estado->value : 'ciclo_diario_vencido');
+        }
+        $enContinuidad = $sesion->es_continuidad;
+
+        self::exigirAbierta($sesion);
+        if (! $enContinuidad && ServicioContinuidadCaja::vencida($sesion, $caja)) {
             throw new ErrorCaja('ciclo_diario_vencido', 'La sesión es de una fecha operativa anterior: debe cerrarse antes de seguir operando.', null, 409);
         }
 
@@ -118,17 +134,39 @@ final class ServicioCaja
         /** @var NaturalezaMovimiento $naturaleza */
         $naturaleza = $dto->tipo->naturaleza();
 
-        return $this->insertarMovimiento($sesion, $caja, $dto->tipo, $naturaleza, $dto->medio, $dto->monto, $dto->usuario, [
+        $movimiento = $this->insertarMovimiento($sesion, $caja, $dto->tipo, $naturaleza, $dto->medio, $dto->monto, $dto->usuario, [
             'origen_tipo' => $dto->origenTipo,
             'origen_uuid' => $dto->origenUuid,
             'fecha_valor' => $dto->fechaValor,
             'concepto' => $dto->concepto,
             'autorizado_por' => $dto->autorizadoPor?->id,
             'cuenta_contrapartida' => $dto->cuentaContrapartida,
-            'metadatos' => $dto->metadatos,
+            'metadatos' => $enContinuidad ? $dto->metadatos + ['continuidad' => true] : $dto->metadatos,
             'ruta_id' => $dto->rutaId,
             'cobertura_id' => $dto->coberturaId,
+            'continuidad' => $enContinuidad && $continuable,
         ]);
+
+        if ($enContinuidad) {
+            $this->outbox->registrar('caja.cobro_en_continuidad', 'sesion_caja', $sesion->id, [
+                'movimiento' => $movimiento->uuid, 'tipo' => $dto->tipo->value, 'monto' => (string) $dto->monto,
+                'caja' => $caja->uuid, 'sesion' => $sesion->uuid, 'sesion_origen' => $origenSesion?->uuid,
+                'usuario' => $dto->usuario->uuid,
+                'destinatarios' => app(ServicioContinuidadCaja::class)->destinatarios($caja, $dto->usuario),
+            ]);
+        }
+
+        return $movimiento;
+    }
+
+    /**
+     * Sesión donde registrar un cobro/desembolso del usuario (Pagos/Desembolsos/Sincronización):
+     * su sesión abierta o la de continuidad (con caja provisional si no tiene caja). Nunca falla por
+     * el estado de la caja; solo por seguridad (caja.efectivo.operar).
+     */
+    public function sesionParaOperar(User $usuario, ?string $cajaUuid = null, ?int $sucursalId = null): SesionCaja
+    {
+        return app(ServicioContinuidadCaja::class)->sesionParaOperar($usuario, $cajaUuid, $sucursalId);
     }
 
     /**
@@ -213,7 +251,7 @@ final class ServicioCaja
      * @internal Para los servicios del dominio Caja: inserta el movimiento con la sesión YA bloqueada.
      *           Valida disponibilidad de efectivo, alerta de límite, contabiliza si es propio de Caja.
      *
-     * @param  array{origen_tipo?: string|null, origen_uuid?: string|null, fecha_valor?: CarbonImmutable|null, concepto?: string|null, autorizado_por?: int|null, movimiento_revertido_id?: int|null, cuenta_contrapartida?: string|null, metadatos?: array<string, mixed>, ruta_id?: int|null, cobertura_id?: int|null}  $extra
+     * @param  array{origen_tipo?: string|null, origen_uuid?: string|null, fecha_valor?: CarbonImmutable|null, concepto?: string|null, autorizado_por?: int|null, movimiento_revertido_id?: int|null, cuenta_contrapartida?: string|null, metadatos?: array<string, mixed>, ruta_id?: int|null, cobertura_id?: int|null, continuidad?: bool}  $extra
      */
     public function insertarMovimiento(SesionCaja $sesion, Caja $caja, TipoMovimientoCaja $tipo, NaturalezaMovimiento $naturaleza, MedioCaja $medio, BigDecimal $monto, User $usuario, array $extra = []): MovimientoCaja
     {
@@ -223,7 +261,14 @@ final class ServicioCaja
         if ($medio->esEfectivo()) {
             $saldo = $this->saldoEfectivo($sesion);
             if ($naturaleza === NaturalezaMovimiento::Salida && $saldo->isLessThan($monto)) {
-                throw ErrorCaja::efectivoInsuficiente((string) $saldo, (string) $monto);
+                if (! ($extra['continuidad'] ?? false)) {
+                    throw ErrorCaja::efectivoInsuficiente((string) $saldo, (string) $monto);
+                }
+                // Continuidad: el desembolso de campo no se detiene; queda con alerta para el supervisor.
+                $metadatos['alerta_efectivo_insuficiente'] = true;
+                $this->outbox->registrar('caja.efectivo_insuficiente_continuidad', 'sesion_caja', $sesion->id, [
+                    'caja' => $caja->uuid, 'sesion' => $sesion->uuid, 'efectivo' => (string) $saldo, 'monto' => (string) $monto,
+                ]);
             }
             $nuevo = $naturaleza === NaturalezaMovimiento::Entrada ? $saldo->plus($monto) : $saldo->minus($monto);
             if ($naturaleza === NaturalezaMovimiento::Entrada && $caja->limite_efectivo !== null && $nuevo->isGreaterThan($caja->limite_efectivo)) {
@@ -322,6 +367,7 @@ final class ServicioCaja
     {
         return SesionCaja::query()->where('caja_id', $caja->id)
             ->whereIn('estado', EstadoSesionCaja::valoresVivos())
+            ->where('es_continuidad', false)
             ->first();
     }
 
@@ -355,6 +401,7 @@ final class ServicioCaja
         return SesionCaja::query()
             ->where('usuario_id', $usuario->id)
             ->where('estado', EstadoSesionCaja::Abierta->value)
+            ->where('es_continuidad', false)
             ->when($cajaUuid !== null, fn ($q) => $q->whereHas('caja', fn ($c) => $c->where('uuid', $cajaUuid)))
             ->orderByDesc('id')
             ->first();

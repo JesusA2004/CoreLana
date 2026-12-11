@@ -80,7 +80,7 @@ final class ServicioSesionesCaja
             if (! $this->asignaciones->puedeOperar($caja, $usuario)) {
                 throw new ErrorCaja('no_encargado', "Solo el encargado vigente o un suplente pueden abrir la caja {$caja->codigo}.", null, 403);
             }
-            if ($caja->una_sesion_por_usuario && SesionCaja::query()->where('usuario_id', $usuario->id)
+            if ($caja->una_sesion_por_usuario && SesionCaja::query()->where('usuario_id', $usuario->id)->where('es_continuidad', false)
                 ->whereIn('estado', EstadoSesionCaja::valoresVivos())->exists()) {
                 throw new ErrorCaja('usuario_con_sesion_abierta', 'El usuario ya tiene otra sesión de caja sin cerrar.', null, 409);
             }
@@ -198,7 +198,7 @@ final class ServicioSesionesCaja
             }
 
             $caja = $this->caja->caja($sesion);
-            if ($caja->sesion_vigente_id !== $sesion->id) {
+            if (! $sesion->es_continuidad && $caja->sesion_vigente_id !== $sesion->id) {
                 throw new ErrorCaja('sesion_no_vigente', 'Solo se cierra la sesión vigente de la caja.', null, 409);
             }
             $usuario = $datos->usuario;
@@ -212,6 +212,7 @@ final class ServicioSesionesCaja
 
             // Efectivo que se queda: resguardo completo en bóvedas; fondo fijo si la caja lo conserva; si no, 0.
             $retenido = match (true) {
+                $sesion->es_continuidad => Decimal::monto('0'), // la continuidad entrega todo
                 $caja->tipo->esCustodia() => $contado,
                 $caja->conserva_fondo_fijo => $contado->isLessThan($caja->fondo_fijo) ? $contado : $caja->fondo_fijo,
                 default => Decimal::monto('0'),
@@ -314,7 +315,9 @@ final class ServicioSesionesCaja
 
             $sesion->forceFill(['cancelada_en' => Carbon::now(), 'motivo_cancelacion' => mb_substr($motivo, 0, 500)]);
             $this->ciclo->transicion($sesion, EstadoSesionCaja::Cancelada, $usuario, $motivo);
-            $this->ciclo->registrarCierre($caja->id);
+            if (! $sesion->es_continuidad) {
+                $this->ciclo->registrarCierre($caja->id);
+            }
             $this->auditoria->registrar('caja.sesion.cancelar', $sesion, ['estado' => 'abierta'], ['estado' => 'cancelada'], ['motivo' => $motivo]);
 
             return $sesion;
@@ -423,7 +426,7 @@ final class ServicioSesionesCaja
      */
     public function fondoEsperado(Caja $caja): BigDecimal
     {
-        $ultimo = SesionCaja::query()->where('caja_id', $caja->id)
+        $ultimo = SesionCaja::query()->where('caja_id', $caja->id)->where('es_continuidad', false)
             ->whereIn('estado', [EstadoSesionCaja::Cerrada->value, EstadoSesionCaja::Cancelada->value])
             ->orderByDesc('numero_ciclo')->first();
         if ($ultimo === null) {

@@ -65,7 +65,9 @@ final class ServicioCicloCaja
             'efectivo_final_cierre' => $saldo,
         ])->save();
         $this->historial($sesion, $origen, EstadoSesionCaja::Cerrada, $usuario, $motivo);
-        $this->registrarCierre($caja->id);
+        if (! $sesion->es_continuidad) {
+            $this->registrarCierre($caja->id); // la continuidad no participa en el ciclo estricto
+        }
 
         $this->outbox->registrar('caja.sesion_cerrada', 'sesion_caja', $sesion->id, [
             'sesion' => $sesion->uuid, 'caja' => $caja->uuid, 'numero_ciclo' => $sesion->numero_ciclo,

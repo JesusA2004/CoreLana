@@ -139,7 +139,7 @@ it('cancela solo sesiones sin movimientos operativos y respeta la máquina de es
     expect(fn () => $servicio->cancelar($otra->uuid, $this->cajero, 'No procede'))->toThrow(ErrorCaja::class, 'con movimientos');
 
     $servicio->iniciarCorte($otra->uuid, $this->cajero);
-    expect(fn () => E::movimiento($otra, $this->cajero, TipoMovimientoCaja::IngresoPago, '5.00'))->toThrow(ErrorCaja::class, 'en_corte');
+    expect(fn () => E::movimiento($otra, $this->cajero, TipoMovimientoCaja::IngresoOtro, '5.00', extra: ['cuentaContrapartida' => '4.3.02']))->toThrow(ErrorCaja::class, 'en_corte');
     expect(fn () => $servicio->cancelar($otra->uuid, $this->cajero, 'No procede'))->toThrow(ErrorCaja::class);
     $servicio->reanudar($otra->uuid, $this->cajero);
     expect(E::movimiento($otra, $this->cajero, TipoMovimientoCaja::IngresoPago, '5.00')->monto->__toString())->toBe('5.00');

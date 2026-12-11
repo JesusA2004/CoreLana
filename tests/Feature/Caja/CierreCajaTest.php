@@ -116,8 +116,10 @@ it('cierra una sola vez (segundo cierre 409 sesion_ya_cerrada) y rechaza movimie
         ->and(CorteCaja::query()->where('sesion_id', $this->sesion->id)->where('tipo', 'final')->count())->toBe(1)
         ->and(ComprobanteCaja::query()->where('sesion_id', $this->sesion->id)->where('tipo', 'cierre')->count())->toBe(1);
 
-    expect(fn () => E::movimiento($this->sesion, $this->cajero, TipoMovimientoCaja::IngresoPago, '1.00'))
+    expect(fn () => E::movimiento($this->sesion, $this->cajero, TipoMovimientoCaja::IngresoOtro, '1.00', extra: ['cuentaContrapartida' => '4.3.02']))
         ->toThrow(ErrorCaja::class, 'no admite movimientos');
+    // ADR 0006: un cobro posterior no se rechaza; entra a la sesión de continuidad.
+    expect(E::movimiento($this->sesion, $this->cajero, TipoMovimientoCaja::IngresoPago, '1.00')->sesion_id)->not->toBe($this->sesion->id);
 });
 
 it('faltante sobre tolerancia: exige supervisor al cerrar y su flujo respeta la segregación hasta contabilizar', function () {

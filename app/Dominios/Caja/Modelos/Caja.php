@@ -55,6 +55,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read Sucursal $sucursal
  * @property-read NodoOperativo|null $nodo
  * @property-read User|null $responsable
+ * @property bool $es_provisional Caja provisional creada al cobrar sin caja (ADR 0006)
  */
 class Caja extends Model
 {
@@ -68,6 +69,7 @@ class Caja extends Model
     protected function casts(): array
     {
         return [
+            'es_provisional' => 'boolean',
             'tipo' => TipoCaja::class,
             'estado' => EstadoCaja::class,
             'sucursal_id' => 'integer',

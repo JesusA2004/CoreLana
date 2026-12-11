@@ -73,6 +73,7 @@ return new class extends Migration
             $table->unsignedBigInteger('sesion_vigente_id')->nullable()->comment('Sesión del ciclo abierto (null = caja cerrada)');
             $table->string('ultimo_evento_ciclo', 10)->nullable()->comment('apertura | cierre (null = nunca abierta)');
             $table->unsignedInteger('ultimo_numero_ciclo')->default(0);
+            $table->boolean('es_provisional')->default(false)->comment('Caja creada automáticamente para un usuario sin caja que cobró (ADR 0006): requiere revisión del supervisor');
             $table->string('estado', 15)->default('activa');
             $table->timestampsTz();
 
@@ -108,7 +109,9 @@ return new class extends Migration
             $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
             $table->unsignedBigInteger('caja_id');
             $table->string('folio', 40);
-            $table->unsignedInteger('numero_ciclo')->comment('Consecutivo por caja (1, 2, 3... sin huecos)');
+            $table->unsignedInteger('numero_ciclo')->nullable()->comment('Consecutivo por caja (1, 2, 3... sin huecos); NULL en sesiones de continuidad');
+            $table->boolean('es_continuidad')->default(false)->comment('ADR 0006: sesión automática para cobros/desembolsos con la caja sin sesión abierta (no entra al ciclo estricto)');
+            $table->unsignedBigInteger('sesion_origen_id')->nullable()->comment('Sesión normal en corte/pendiente de entrega que originó la continuidad (si la había)');
             $table->foreignId('usuario_id')->constrained('users')->restrictOnDelete();
             $table->unsignedBigInteger('dispositivo_id')->nullable();
             $table->string('estado', 20)->default('abierta');
@@ -144,7 +147,9 @@ return new class extends Migration
             $table->index(['empresa_id', 'corte_id']);
             $table->foreign(['empresa_id', 'caja_id'])->references(['empresa_id', 'id'])->on('cajas')->restrictOnDelete();
             $table->foreign(['empresa_id', 'dispositivo_id'])->references(['empresa_id', 'id'])->on('dispositivos')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'sesion_origen_id'])->references(['empresa_id', 'id'])->on('sesiones_caja')->restrictOnDelete();
         });
+        DB::statement('ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_continuidad_chk CHECK (es_continuidad = (numero_ciclo IS NULL) AND (es_continuidad OR sesion_origen_id IS NULL))');
         DB::statement('ALTER TABLE sesiones_caja ADD COLUMN ubicacion_apertura geography(Point, 4326) NULL');
         DB::statement("ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_estado_chk CHECK (estado IN ('abierta','en_corte','pendiente_entrega','cerrada','cancelada'))");
         DB::statement("ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_entrega_chk CHECK (estado NOT IN ('pendiente_entrega','cerrada') OR (efectivo_contado_cierre IS NOT NULL AND efectivo_retenido IS NOT NULL AND efectivo_retenido >= 0 AND efectivo_entregado IS NOT NULL AND efectivo_entregado >= 0 AND efectivo_entregado = efectivo_contado_cierre - efectivo_retenido))");
@@ -153,8 +158,9 @@ return new class extends Migration
         DB::statement("ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_cierre_chk CHECK ((estado = 'cerrada') = (cerrada_en IS NOT NULL) AND (estado <> 'cerrada' OR (efectivo_esperado_cierre IS NOT NULL AND efectivo_contado_cierre IS NOT NULL AND diferencia_cierre = efectivo_contado_cierre - efectivo_esperado_cierre)))");
         DB::statement("ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_cancelada_chk CHECK ((estado = 'cancelada') = (cancelada_en IS NOT NULL))");
         DB::statement('ALTER TABLE sesiones_caja ADD CONSTRAINT sesiones_caja_fondos_chk CHECK (fondo_esperado >= 0 AND fondo_contado >= 0)');
-        DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_caja ON sesiones_caja (caja_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega')");
-        DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_usuario ON sesiones_caja (empresa_id, usuario_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega') AND exclusiva_usuario");
+        DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_caja ON sesiones_caja (caja_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega') AND NOT es_continuidad");
+        DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_usuario ON sesiones_caja (empresa_id, usuario_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega') AND exclusiva_usuario AND NOT es_continuidad");
+        DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_continuidad_por_caja ON sesiones_caja (caja_id) WHERE estado = 'abierta' AND es_continuidad");
         DB::statement('ALTER TABLE cajas ADD CONSTRAINT cajas_sesion_vigente_fk FOREIGN KEY (empresa_id, sesion_vigente_id) REFERENCES sesiones_caja (empresa_id, id) ON DELETE RESTRICT');
 
         // Ciclo estricto de la caja: apertura → cierre → apertura… (la fila de la caja se bloquea en el servicio).
@@ -200,6 +206,15 @@ return new class extends Migration
             DECLARE
                 c RECORD;
             BEGIN
+                -- Excepción documentada (ADR 0006): la sesión de continuidad no entra al ciclo estricto;
+                -- nace abierta, sin número de ciclo y ligada (si la hay) a la sesión normal pendiente.
+                IF NEW.es_continuidad THEN
+                    IF NEW.estado <> 'abierta' OR (NEW.sesion_origen_id IS NOT NULL AND NOT EXISTS (
+                        SELECT 1 FROM sesiones_caja s WHERE s.id = NEW.sesion_origen_id AND s.caja_id = NEW.caja_id AND NOT s.es_continuidad)) THEN
+                        RAISE EXCEPTION 'Sesión de continuidad inválida para la caja %', NEW.caja_id USING ERRCODE = 'check_violation';
+                    END IF;
+                    RETURN NEW;
+                END IF;
                 SELECT ultimo_evento_ciclo, ultimo_numero_ciclo INTO c FROM cajas WHERE id = NEW.caja_id;
                 IF c.ultimo_evento_ciclo = 'apertura' THEN
                     RAISE EXCEPTION 'Ciclo de caja: la caja % tiene una sesión sin cerrar', NEW.caja_id USING ERRCODE = 'check_violation';
@@ -236,6 +251,9 @@ return new class extends Migration
                         RAISE EXCEPTION 'La sesión % no puede cerrarse con efectivo %: debe entregarse a una coordinadora', NEW.id, saldo USING ERRCODE = 'check_violation';
                     END IF;
                     -- Las bóvedas (custodia) conservan su efectivo; las demás cajas lo entregan.
+                    IF NEW.es_continuidad AND NEW.efectivo_retenido <> 0 THEN
+                        RAISE EXCEPTION 'La sesión de continuidad % debe entregar todo su efectivo', NEW.id USING ERRCODE = 'check_violation';
+                    END IF;
                     IF c.tipo NOT IN ('boveda','tesoreria','principal')
                        AND ((NOT c.conserva_fondo_fijo AND NEW.efectivo_retenido <> 0) OR (c.conserva_fondo_fijo AND NEW.efectivo_retenido > c.fondo_fijo)) THEN
                         RAISE EXCEPTION 'La sesión % retiene efectivo no permitido por la caja', NEW.id USING ERRCODE = 'check_violation';
@@ -372,6 +390,8 @@ return new class extends Migration
                 IF NOT FOUND OR s.empresa_id <> NEW.empresa_id OR s.caja_id <> NEW.caja_id THEN
                     RAISE EXCEPTION 'Movimiento de caja incoherente con su sesión' USING ERRCODE = 'integrity_constraint_violation';
                 END IF;
+                -- Las sesiones de continuidad (ADR 0006) nacen 'abierta': cobros y desembolsos que llegan con la
+                -- sesión normal en corte, pendiente de entrega o sin abrir se registran ahí, nunca se pierden.
                 -- pendiente_entrega solo admite la entrega a la coordinadora y el ajuste por su conteo.
                 IF s.estado NOT IN ('abierta','en_corte')
                    AND NOT (s.estado = 'pendiente_entrega' AND NEW.tipo IN ('entrega_salida','ajuste_faltante','ajuste_sobrante')) THEN

@@ -28,7 +28,11 @@ it('secuencial: un pago previo entra en el esperado y uno posterior al cierre se
     $corte = E::cerrar($sesion, $cajero, '625.50');
 
     expect((string) $corte->efectivo_esperado)->toBe('625.50');
-    expect(fn () => E::movimiento($sesion, $cajero, TipoMovimientoCaja::IngresoPago, '1.00'))
+    // ADR 0006: el cobro posterior al cierre no se pierde ni se rechaza: entra a continuidad.
+    $posterior = E::movimiento($sesion, $cajero, TipoMovimientoCaja::IngresoPago, '1.00');
+    expect($posterior->sesion_id)->not->toBe($sesion->id)
+        ->and(SesionCaja::query()->findOrFail($posterior->sesion_id)->es_continuidad)->toBeTrue();
+    expect(fn () => E::movimiento($sesion, $cajero, TipoMovimientoCaja::IngresoOtro, '1.00', extra: ['cuentaContrapartida' => '4.3.02']))
         ->toThrow(ErrorCaja::class, 'no admite movimientos');
     // fondo + pago + salida por la entrega a la coordinadora (ninguno posterior al cierre).
     expect(MovimientoCaja::query()->where('sesion_id', $sesion->id)->pluck('tipo')->map(fn ($t) => $t->value)->all())
@@ -99,7 +103,7 @@ it('real: dos procesos PostgreSQL compiten (pago vs cierre) y el lock de la sesi
             ->and((string) $corte->efectivo_esperado)->toBe('1250.00')
             ->and((string) $corte->diferencia)->toBe('0.00');
 
-        // Escenario 2: el cierre toma el lock primero; el pago espera y se rechaza.
+        // Escenario 2: el cierre toma el lock primero; el pago espera y NO se pierde: entra a continuidad (ADR 0006).
         $sesion2 = E::abrir($caja, $cajero); // tras la entrega total la caja quedó en 0
         [$hijo, $stdout] = cajaLanzarHijo('intentar', $empresa->id, $sesion2->uuid, $cajero->id, '10.00', 700, $bitacora);
 
@@ -113,9 +117,11 @@ it('real: dos procesos PostgreSQL compiten (pago vs cierre) y el lock de la sesi
         fclose($stdout);
         proc_close($hijo);
 
-        [$estado, $codigo, $ms] = array_pad(explode(' ', $resultadoHijo), 3, '0');
-        expect($estado)->toBe('RECHAZADO')
-            ->and($codigo)->toBe('caja.sesion_no_abierta')
+        [$estado, $movimientoUuid, $ms] = array_pad(explode(' ', $resultadoHijo), 3, '0');
+        $movimiento = MovimientoCaja::query()->where('uuid', $movimientoUuid)->first();
+        expect($estado)->toBe('OK')
+            ->and($movimiento)->not->toBeNull()
+            ->and(SesionCaja::query()->findOrFail($movimiento->sesion_id)->es_continuidad)->toBeTrue()
             ->and((int) $ms)->toBeGreaterThanOrEqual(500) // el pago esperó a que el cierre confirmara
             ->and($sesion2->fresh()->estado)->toBe(EstadoSesionCaja::Cerrada)
             ->and((string) app(ServicioCaja::class)->saldoEfectivo($sesion2))->toBe('0.00')

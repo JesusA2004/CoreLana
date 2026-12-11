@@ -24,7 +24,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int $empresa_id
  * @property int $caja_id
  * @property string $folio
- * @property int $numero_ciclo
+ * @property int|null $numero_ciclo NULL en sesiones de continuidad
  * @property int $usuario_id
  * @property int|null $dispositivo_id
  * @property EstadoSesionCaja $estado
@@ -54,6 +54,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property CarbonImmutable|null $updated_at
  * @property-read Caja $caja
  * @property-read User $usuario
+ * @property bool $es_continuidad Sesión automática de continuidad (ADR 0006)
+ * @property int|null $sesion_origen_id
  */
 class SesionCaja extends Model
 {
@@ -68,6 +70,8 @@ class SesionCaja extends Model
     protected function casts(): array
     {
         return [
+            'es_continuidad' => 'boolean',
+            'sesion_origen_id' => 'integer',
             'caja_id' => 'integer',
             'usuario_id' => 'integer',
             'dispositivo_id' => 'integer',
