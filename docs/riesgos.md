@@ -81,15 +81,12 @@ Variables (`VariableRiesgo`):
 
 Política aplicable: la publicada del producto; si no hay, la general. Si no existe ninguna responde 409 `riesgos.sin_politica_publicada` (falla cerrado). Cada evaluación se guarda en `evaluaciones_riesgo`.
 
-**Integración con Originación** (pendiente en el código de Originación). `EvaluarSolicitud` debe llamar:
-
-```php
-$r = app(EvaluacionRiesgoCredito::class)->evaluar($personaId, $productoId,
-    ['ratio_cuota_ingreso' => $cap->ratioCuotaIngreso, 'edad' => BigDecimal::of($edad)], $solicitudId, $usuarioId);
-// 'consulta_buro_id' => $r->consultaBuroId; DecisionSugerida::from($r->resultado->value); $r->motivos
-```
-
-`ultimaConsultaValida($personaId)` devuelve el id de la consulta, para llenar `evaluaciones_crediticias.consulta_buro_id`. La FK de esa columna hacia `consultas_buro` le corresponde a Originación.
+**Integración con Originación** (implementada): `EvaluarSolicitud` consulta buró (opcional) con `ServicioConsultasBuro`
+FUERA de transacción y luego llama a `evaluar()` dentro de su transacción; guarda en `evaluaciones_crediticias` la
+evaluación de riesgo, la política (id/clave/versión), el resultado, los motivos, el score y la consulta usada
+(ver docs/originacion.md). Las FK compuestas `evaluaciones_crediticias.consulta_buro_id → consultas_buro` (000100) y
+`evaluacion_riesgo_id`/`politica_riesgo_id` (000200) las agregan las migraciones de Riesgos (FK hacia atrás); por eso
+`consultas_buro`, `politicas_riesgo` y `evaluaciones_riesgo` tienen `UNIQUE (empresa_id, id)`.
 
 ## Alertas (`corelana:riesgos:alertas {empresa|--todas}`)
 

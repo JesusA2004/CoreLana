@@ -21,6 +21,7 @@ use App\Dominios\Creditos\Modelos\MovimientoCredito;
 use App\Dominios\MotorFinanciero\Datos\Cuota as CuotaMotor;
 use App\Dominios\MotorFinanciero\Datos\ParametrosTabla;
 use App\Dominios\MotorFinanciero\Datos\TablaAmortizacion;
+use App\Dominios\MotorFinanciero\Enums\Frecuencia;
 use App\Dominios\MotorFinanciero\Enums\PeriodicidadConcepto;
 use App\Dominios\MotorFinanciero\Enums\TipoConcepto;
 use App\Dominios\MotorFinanciero\Excepciones\ExcepcionMotorFinanciero;
@@ -432,7 +433,7 @@ final class ReestructuradorCredito
         return $this->libro->existente($credito, TipoMovimientoCredito::Recalculo, 'reestructura', $origenUuid);
     }
 
-    private function tabla(Credito $credito, BigDecimal $principal, BigDecimal $tasa, \App\Dominios\MotorFinanciero\Enums\Frecuencia $frecuencia, int $plazo, CarbonImmutable $inicio, ?CarbonImmutable $primerPago, int $offset): TablaAmortizacion
+    private function tabla(Credito $credito, BigDecimal $principal, BigDecimal $tasa, Frecuencia $frecuencia, int $plazo, CarbonImmutable $inicio, ?CarbonImmutable $primerPago, int $offset): TablaAmortizacion
     {
         $vp = $this->configuracion->versionProducto($credito);
         $traductor = $this->configuracion->traductor();

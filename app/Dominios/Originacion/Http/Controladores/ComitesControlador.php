@@ -6,7 +6,9 @@ use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Originacion\Acciones\GestionarComites;
 use App\Dominios\Originacion\Catalogos;
 use App\Dominios\Originacion\Http\Recursos\ComiteRecurso;
+use App\Dominios\Originacion\Http\Recursos\Presentador;
 use App\Dominios\Originacion\Modelos\Comite;
+use App\Dominios\Originacion\Modelos\EvaluacionCrediticia;
 use App\Dominios\Originacion\Modelos\MiembroComite;
 use App\Dominios\Originacion\Modelos\SesionComite;
 use App\Dominios\Originacion\Modelos\SolicitudCredito;
@@ -95,6 +97,9 @@ final class ComitesControlador extends ControladorOriginacion
     {
         $puntos = SolicitudSesionComite::query()->where('sesion_comite_id', $s->id)->orderBy('orden')->get();
         $folios = SolicitudCredito::query()->whereIn('id', $puntos->pluck('solicitud_credito_id'))->get(['id', 'uuid', 'folio'])->keyBy('id');
+        // Evaluación vigente (la de número mayor) de cada solicitud de la agenda, con el resultado de Riesgos.
+        $evaluaciones = EvaluacionCrediticia::query()->whereIn('solicitud_credito_id', $puntos->pluck('solicitud_credito_id'))
+            ->orderBy('numero')->get()->keyBy('solicitud_credito_id');
 
         return [
             'uuid' => $s->uuid,
@@ -109,6 +114,7 @@ final class ComitesControlador extends ControladorOriginacion
                 'orden' => $p->orden,
                 'solicitud' => $folios->get($p->solicitud_credito_id)?->uuid,
                 'folio' => $folios->get($p->solicitud_credito_id)?->folio,
+                'evaluacion' => ($ev = $evaluaciones->get($p->solicitud_credito_id)) === null ? null : Presentador::resumenEvaluacion($ev),
                 'votos_favor' => $p->votos_favor,
                 'votos_contra' => $p->votos_contra,
                 'abstenciones' => $p->abstenciones,

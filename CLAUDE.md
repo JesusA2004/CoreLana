@@ -48,11 +48,11 @@ Cada tabla tiene UN dominio dueño. Solo el dueño crea/edita su migración. Par
 | 2026_01_14_* | Reestructuras | solicitudes_reestructura, simulaciones_reestructura, reestructuras, condonaciones, relaciones_creditos |
 | 2026_01_15_* | Riesgos y buró | politicas_riesgo, consultas_buro, proveedores_buro, alertas_riesgo, listas_control |
 | 2026_01_16_* | Comunicaciones | plantillas_mensaje, programaciones_recordatorio, notificaciones, dispositivos_push, envios_notificacion, preferencias_notificacion |
-| 2026_01_17_* | Cortes y reportes | cortes_cartera, snapshots_cartera, solicitudes_reporte, exportaciones |
+| 2026_01_17_* | Cortes y reportes | cortes (cartera/cobranza/caja/contable), snapshots_cartera, solicitudes_reporte, exportaciones |
 | 2026_01_18_* | Sincronización móvil | paquetes_sincronizacion, cambios_sincronizacion, operaciones_offline |
 | 2026_01_19_* | Gastos (egresos/OPEX) | categorias_gasto (con clasificación KPI/OPEX), gastos, autorizaciones de gasto, comprobantes; aplicación en caja vía ServicioCaja |
 | 2026_01_20_* | Fondeo y grupos | fuentes_fondeo (fondeadores/fondos), lineas_fondeo, pasivos de fondeo; grupos_solidarios, integrantes_grupo (día/hora de reunión, ciclo) |
-| 2026_01_21_* | Regulatorio | reportes regulatorios (buró mensual, CONDUSEF REUNE/REDECO, PLD/UIF) como layouts generados desde cortes |
+| 2026_01_21_* | Regulatorio (POSPUESTO por el dueño del producto; no implementar hasta que lo pida) | reportes regulatorios (buró mensual, CONDUSEF REUNE/REDECO, PLD/UIF) como layouts generados desde cortes |
 | 2026_01_22_* | Impresión | plantillas_ticket, recursos_ticket, versiones de plantilla |
 
 ## Paridad con Lendus (obligatoria)

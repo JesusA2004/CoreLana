@@ -128,6 +128,7 @@ return new class extends Migration
             $table->timestampsTz();
 
             $table->unique(['empresa_id', 'folio']);
+            $table->unique(['empresa_id', 'id']);
             $table->index(['empresa_id', 'persona_id', 'estado', 'respondida_en']);
             $table->index(['empresa_id', 'solicitada_en']);
             $table->index(['empresa_id', 'solicitud_credito_id']);
@@ -158,10 +159,16 @@ return new class extends Migration
             CREATE TRIGGER consultas_buro_transicion BEFORE UPDATE OR DELETE ON consultas_buro
                 FOR EACH ROW EXECUTE FUNCTION riesgos_consultas_buro_transicion();
         SQL);
+
+        // FK hacia atrás (patrón acordado): evaluaciones_crediticias (Originación, 2026_01_08) se crea antes
+        // que consultas_buro; la restricción la agrega el dominio referenciado. Compuesta por empresa.
+        DB::statement('ALTER TABLE evaluaciones_crediticias ADD CONSTRAINT evaluaciones_crediticias_consulta_buro_fk
+            FOREIGN KEY (empresa_id, consulta_buro_id) REFERENCES consultas_buro (empresa_id, id) ON DELETE RESTRICT');
     }
 
     public function down(): void
     {
+        DB::statement('ALTER TABLE IF EXISTS evaluaciones_crediticias DROP CONSTRAINT IF EXISTS evaluaciones_crediticias_consulta_buro_fk');
         Schema::dropIfExists('consultas_buro');
         DB::unprepared('DROP FUNCTION IF EXISTS riesgos_consultas_buro_transicion()');
         Schema::dropIfExists('configuraciones_buro_empresa');

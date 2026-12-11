@@ -35,6 +35,7 @@ Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])->prefix('o
     Route::patch('solicitudes/{solicitud}', [SolicitudesControlador::class, 'update'])->name('solicitudes.update');
     Route::get('solicitudes/{solicitud}/historial', [SolicitudesControlador::class, 'historial'])->name('solicitudes.historial');
     Route::get('solicitudes/{solicitud}/verificaciones', [SolicitudesControlador::class, 'verificaciones'])->name('solicitudes.verificaciones');
+    Route::get('solicitudes/{solicitud}/fuentes-fondeo', [SolicitudesControlador::class, 'fuentesFondeo'])->name('solicitudes.fuentes_fondeo');
     Route::post('solicitudes/{solicitud}/etiquetas', [SolicitudesControlador::class, 'etiquetas'])->name('solicitudes.etiquetas');
     Route::post('solicitudes/{solicitud}/subestatus', [SolicitudesControlador::class, 'subestatus'])->name('solicitudes.subestatus');
 

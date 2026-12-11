@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\Schema;
  *  - Integridad multiempresa con FK compuestas (id, empresa_id) entre la solicitud y sus hijos
  *    y hacia versiones_producto.
  *  - El historial de estados es inmutable (trigger) y sus marcas de tiempo alimentan los reportes de SLA.
+ *  - FK hacia tablas de dominios con migraciones POSTERIORES (patrón acordado de FK hacia atrás): la
+ *    restricción la agrega la migración del dominio referenciado con ALTER TABLE solicitudes_credito:
+ *    fuente_fondeo_id (Fondeo 2026_01_20_000100), grupo_id (Grupos 2026_01_20_000200), ruta_id (Rutas 2026_01_13_000100).
  */
 return new class extends Migration
 {
@@ -77,9 +80,9 @@ return new class extends Migration
                 ->comment('Promotor/originador (clave de promotor visible en colaboradores); por defecto el ejecutivo');
             $table->foreignId('coordinador_usuario_id')->nullable()->constrained('users')->restrictOnDelete()->comment('Coordinador (grupos/comisionistas)');
             $table->string('origen_credito', 20)->default('nuevo')->comment('nuevo, renovacion, reestructura, refinanciamiento, unificacion');
-            $table->unsignedBigInteger('fuente_fondeo_id')->nullable()->comment('FK a fuentes_fondeo cuando exista la tabla (Tesorería)');
-            $table->unsignedBigInteger('grupo_id')->nullable()->comment('FK a grupos solidarios cuando exista la tabla');
-            $table->unsignedBigInteger('ruta_id')->nullable()->comment('FK a rutas (Cobranza y territorio) cuando exista la tabla');
+            $table->unsignedBigInteger('fuente_fondeo_id')->nullable()->comment('FK compuesta (empresa_id, fuente_fondeo_id) → fuentes_fondeo; la agrega 2026_01_20_000100 (Fondeo)');
+            $table->unsignedBigInteger('grupo_id')->nullable()->comment('FK compuesta (empresa_id, grupo_id) → grupos_solidarios; la agrega 2026_01_20_000200 (Grupos)');
+            $table->unsignedBigInteger('ruta_id')->nullable()->comment('FK compuesta (empresa_id, ruta_id) → rutas; la agrega 2026_01_13_000100 (Rutas)');
             $table->string('medio_divulgacion', 40)->nullable()->comment('Código del medio por el que se enteró el cliente (catálogo libre)');
             $table->string('subestatus', 40)->nullable()->comment('Código de catálogo libre por empresa; complementa (no sustituye) la máquina de estados');
             $table->decimal('monto_solicitado', 24, 2);
@@ -105,6 +108,9 @@ return new class extends Migration
             $table->index(['empresa_id', 'sucursal_id', 'estado']);
             $table->index(['empresa_id', 'ejecutivo_usuario_id', 'estado']);
             $table->index(['empresa_id', 'cliente_id']);
+            $table->index(['empresa_id', 'fuente_fondeo_id']);
+            $table->index(['empresa_id', 'grupo_id']);
+            $table->index(['empresa_id', 'ruta_id']);
             $table->foreign(['producto_crediticio_id', 'empresa_id'])->references(['id', 'empresa_id'])->on('productos_crediticios')->restrictOnDelete();
             $table->foreign(['version_producto_id', 'empresa_id'])->references(['id', 'empresa_id'])->on('versiones_producto')->restrictOnDelete();
         });

@@ -116,6 +116,11 @@ return new class extends Migration
             AND (estado = 'abierto') = (cerrado_en IS NULL)
             AND (estado <> 'cerrado' OR finalizado_en IS NOT NULL)
             AND (desde IS NULL OR desde <= fecha_corte))");
+        // FKs de corte_id en tablas de movimientos de dominios con migraciones ANTERIORES a cortes (Reportes es
+        // dueño de cortes). Las tablas posteriores (gastos, 2026_01_19) declaran su FK en su propia migración.
+        foreach (['movimientos_credito', 'desembolsos', 'movimientos_caja', 'pagos', 'aplicaciones_pago', 'reversos_pago'] as $tabla) {
+            DB::statement("ALTER TABLE {$tabla} ADD CONSTRAINT {$tabla}_corte_fk FOREIGN KEY (empresa_id, corte_id) REFERENCES cortes (empresa_id, id) ON DELETE RESTRICT");
+        }
         // Un solo corte en proceso (abierto o cerrando) por empresa y tipo.
         DB::statement("CREATE UNIQUE INDEX cortes_un_activo ON cortes (empresa_id, tipo) WHERE estado IN ('abierto','cerrando')");
         DB::unprepared(<<<'SQL'
@@ -159,20 +164,8 @@ return new class extends Migration
                 RETURN CASE WHEN TG_OP = 'DELETE' THEN OLD ELSE NEW END;
             END;
             $$;
-
-            -- Para tablas de movimientos inmutables de OTROS dominios que reciben corte_id: permite
-            -- únicamente asignar corte_id (NULL → valor) y prohíbe cualquier otro cambio o borrado.
-            -- Debe moverse a la migración del Núcleo para que Créditos/Caja/Pagos la usen (docs/cortes.md §3).
-            CREATE OR REPLACE FUNCTION corelana_prohibir_modificacion_salvo_corte() RETURNS trigger LANGUAGE plpgsql AS $$
-            BEGIN
-                IF TG_OP = 'UPDATE' AND OLD.corte_id IS NULL AND NEW.corte_id IS NOT NULL
-                   AND (to_jsonb(NEW) - 'corte_id') = (to_jsonb(OLD) - 'corte_id') THEN
-                    RETURN NEW;
-                END IF;
-                RAISE EXCEPTION 'Registro inmutable en %: solo se permite asignar corte_id una vez', TG_TABLE_NAME
-                    USING ERRCODE = 'integrity_constraint_violation';
-            END;
-            $$;
+            -- corelana_prohibir_modificacion_salvo_corte() (para tablas de movimientos de otros dominios
+            -- que reciben corte_id) vive en la migración del Núcleo 2026_01_01_000100.
         SQL);
 
         Schema::create('historial_estados_corte', function (Blueprint $table) {
@@ -315,10 +308,12 @@ return new class extends Migration
         DB::statement('DROP FUNCTION IF EXISTS reportes_crear_particion_snapshots(date)');
         Schema::dropIfExists('snapshots_corte');
         Schema::dropIfExists('historial_estados_corte');
+        foreach (['movimientos_credito', 'desembolsos', 'movimientos_caja', 'pagos', 'aplicaciones_pago', 'reversos_pago'] as $tabla) {
+            DB::statement("ALTER TABLE IF EXISTS {$tabla} DROP CONSTRAINT IF EXISTS {$tabla}_corte_fk");
+        }
         Schema::dropIfExists('cortes');
         DB::statement('DROP FUNCTION IF EXISTS reportes_proteger_corte_cerrado()');
         DB::statement('DROP FUNCTION IF EXISTS reportes_cortes_validar()');
-        DB::statement('DROP FUNCTION IF EXISTS corelana_prohibir_modificacion_salvo_corte()');
         Schema::dropIfExists('definiciones_kpi');
         DB::statement('DROP FUNCTION IF EXISTS reportes_definiciones_kpi_validar()');
     }

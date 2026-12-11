@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\Schema;
  *  - Una sola sesión viva (abierta/en_corte) por caja: índice único parcial.
  *  - Una sola sesión viva por usuario cuando la caja lo exige (exclusiva_usuario).
  *  - movimientos_caja, arqueos, cortes, historial, comprobantes y reimpresiones: inmutables
- *    (corelana_prohibir_modificacion). Correcciones = movimiento 'reverso' que referencia al original.
+ *    (corelana_prohibir_modificacion; movimientos_caja con corelana_prohibir_modificacion_salvo_corte,
+ *    que solo admite asignar corte_id una vez). Correcciones = movimiento 'reverso' que referencia al original.
  *  - Solo se insertan movimientos en sesiones vivas de la MISMA caja y empresa (trigger).
  *  - Montos NUMERIC(24,2) > 0; tipo y naturaleza coherentes (CHECK).
  *  - Ciclo estricto por caja apertura -> cierre -> apertura... (cajas.ultimo_evento_ciclo +
@@ -27,7 +28,7 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     private const INMUTABLES = [
-        'movimientos_caja', 'arqueos_caja', 'arqueo_denominaciones', 'historial_sesiones_caja',
+        'arqueos_caja', 'arqueo_denominaciones', 'historial_sesiones_caja',
         'cortes_caja', 'comprobantes_caja', 'reimpresiones_comprobantes_caja', 'entrega_denominaciones',
     ];
 
@@ -678,6 +679,8 @@ return new class extends Migration
         foreach (self::INMUTABLES as $tabla) {
             DB::statement("CREATE TRIGGER {$tabla}_inmutable BEFORE UPDATE OR DELETE ON {$tabla} FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()");
         }
+        // movimientos_caja: inmutable salvo la asignación única de corte_id (NULL → valor) al cerrar un corte (ADR 0005).
+        DB::statement('CREATE TRIGGER movimientos_caja_inmutable BEFORE UPDATE OR DELETE ON movimientos_caja FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion_salvo_corte()');
     }
 
     public function down(): void

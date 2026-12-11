@@ -115,12 +115,21 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'ruta_id'])->references(['empresa_id', 'id'])->on('rutas')->cascadeOnDelete();
         });
         DB::statement('ALTER TABLE puntos_ruta ADD CONSTRAINT puntos_ruta_ventana_chk CHECK (ventana_inicio IS NULL OR ventana_fin IS NULL OR ventana_fin > ventana_inicio)');
+
+        // FK hacia atrás (patrón acordado): Originación (2026_01_08) y Créditos (2026_01_09) guardan la ruta
+        // antes de que exista esta tabla; la restricción la agrega el dominio referenciado (compuesta por empresa).
+        DB::statement('ALTER TABLE solicitudes_credito ADD CONSTRAINT solicitudes_credito_ruta_fk
+            FOREIGN KEY (empresa_id, ruta_id) REFERENCES rutas (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE creditos ADD CONSTRAINT creditos_ruta_fk
+            FOREIGN KEY (empresa_id, ruta_id) REFERENCES rutas (empresa_id, id) ON DELETE RESTRICT');
     }
 
     public function down(): void
     {
         Schema::dropIfExists('puntos_ruta');
         Schema::dropIfExists('historial_asignaciones_ruta');
+        DB::statement('ALTER TABLE IF EXISTS solicitudes_credito DROP CONSTRAINT IF EXISTS solicitudes_credito_ruta_fk');
+        DB::statement('ALTER TABLE IF EXISTS creditos DROP CONSTRAINT IF EXISTS creditos_ruta_fk');
         Schema::dropIfExists('rutas');
     }
 };

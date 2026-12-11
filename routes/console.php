@@ -73,6 +73,14 @@ Schedule::command('corelana:reportes:limpiar-expirados')->hourly()->onOneServer(
 Schedule::command('corelana:reportes:particiones --meses=3')->monthlyOn(1, '01:00')->onOneServer();
 Schedule::command('corelana:cortes:cerrar --tipo=cartera,cobranza')->dailyAt('00:30')->withoutOverlapping()->onOneServer();
 
+// Cobranza: evaluación de promesas, recordatorios al cliente, alertas de mora, resumen a supervisores
+// y vencimiento de tareas asignadas a volantes.
+Schedule::command('corelana:cobranza:evaluar-promesas --todas')->dailyAt('00:45')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:cobranza:recordatorios-promesas --todas')->dailyAt('08:00')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:cobranza:alertas-mora --todas')->dailyAt('06:00')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:cobranza:resumen-supervisores --todas')->dailyAt('18:00')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:cobranza:vencer-tareas --todas')->hourly()->withoutOverlapping()->onOneServer();
+
 // Comunicaciones: recordatorios programados (idempotentes por ocurrencia) y reintento de envíos diferidos.
 Schedule::command('corelana:recordatorios:ejecutar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:notificaciones:despachar-pendientes')->everyTenMinutes()->withoutOverlapping()->onOneServer();

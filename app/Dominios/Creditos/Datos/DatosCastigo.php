@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dominios\Creditos\Datos;
 
 use App\Dominios\Creditos\Excepciones\ErrorCredito;
+use App\Dominios\Creditos\Servicios\FechaNegocio;
 use App\Models\User;
 use App\Nucleo\Dinero\Decimal;
 use Brick\Math\BigDecimal;
@@ -39,8 +40,11 @@ final readonly class DatosCastigo
         if (mb_strlen(trim($motivo)) < 5) {
             throw new ErrorCredito('motivo_requerido', 'El motivo del castigo es obligatorio.');
         }
-        $f = $fecha instanceof CarbonImmutable ? $fecha->startOfDay() : CarbonImmutable::createFromFormat('!Y-m-d', $fecha);
-        $this->fecha = $f !== false ? $f : throw new ErrorCredito('fecha_invalida', 'Fecha inválida.');
+        try {
+            $this->fecha = $fecha instanceof CarbonImmutable ? $fecha->startOfDay() : FechaNegocio::de($fecha);
+        } catch (\Throwable) {
+            throw new ErrorCredito('fecha_invalida', 'Fecha inválida.');
+        }
         try {
             $this->capitalNoReservado = Decimal::desdeEntrada($capitalNoReservado)->toScale(2, RoundingMode::Unnecessary);
         } catch (InvalidArgumentException|RoundingNecessaryException $e) {

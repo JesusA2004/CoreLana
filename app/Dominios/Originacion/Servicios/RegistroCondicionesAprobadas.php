@@ -4,6 +4,7 @@ namespace App\Dominios\Originacion\Servicios;
 
 use App\Dominios\MotorFinanciero\Datos\CargoInicialCalculado;
 use App\Dominios\Originacion\Datos\ResultadoSimulacionOriginacion;
+use App\Dominios\Originacion\Http\Recursos\Presentador;
 use App\Dominios\Originacion\Modelos\ConceptoCondicionAprobada;
 use App\Dominios\Originacion\Modelos\ConceptoCuotaPreliminar;
 use App\Dominios\Originacion\Modelos\CondicionesAprobadas;
@@ -142,11 +143,11 @@ final class RegistroCondicionesAprobadas
         $s = fn (?BigDecimal $x) => $x === null ? null : (string) $x;
         $datos = [
             'uuid' => $c->uuid,
-            'version_producto_id' => $c->version_producto_id,
+            'version_producto_uuid' => Presentador::uuidDe('versiones_producto', $c->version_producto_id),
             'instancia_aprobacion' => $c->instancia_aprobacion,
             'origen_credito' => $c->origen_credito,
-            'fuente_fondeo_id' => $c->fuente_fondeo_id,
-            'grupo_id' => $c->grupo_id,
+            'fuente_fondeo_uuid' => Presentador::uuidDe('fuentes_fondeo', $c->fuente_fondeo_id),
+            'grupo_uuid' => Presentador::uuidDe('grupos_solidarios', $c->grupo_id),
             'monto' => $s($c->monto),
             'principal' => $s($c->principal),
             'desembolso_neto' => $s($c->desembolso_neto),

@@ -95,6 +95,8 @@ Montos y tasas como cadenas (números JSON ⇒ 422). Errores de negocio `fondeo.
 
 ## 6. Pendientes
 
-- FK `asignaciones_cartera_fondeo.credito_id → creditos` y `solicitudes_credito.fuente_fondeo_id → fuentes_fondeo` (Originación/Créditos).
+- FK `asignaciones_cartera_fondeo.credito_id → creditos` (las pruebas de elegibilidad usan ids de crédito ficticios).
+- Hecho: esta migración agrega las FK compuestas `solicitudes_credito`/`condiciones_aprobadas`/`creditos.fuente_fondeo_id → fuentes_fondeo`
+  (patrón de FK hacia atrás). Originación expone `GET /api/v1/originacion/solicitudes/{uuid}/fuentes-fondeo`; Desembolsos asigna al activar.
 - Exposición con saldo vivo del crédito (hoy instantánea al asignar).
 - Multimoneda en pasivo (tipo de cambio por póliza), reverso de pagos de pasivo, comisión por no disposición periódica, tasa variable (revisión de tasa).

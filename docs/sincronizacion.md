@@ -157,7 +157,7 @@ POST /api/v1/sincronizacion/operaciones
 { "lote_uuid": "019…", "operaciones": [
   { "uuid_cliente": "019…", "tipo": "pago", "capturado_en": "2026-12-10T10:31:00-06:00",
     "secuencia": 1532, "agrupador": "credito:019…",
-    "carga": { "credito_uuid": "019…", "monto": "350.00", "folio": "T-ORI-0042-000123", "latitud": 19.4, "longitud": -99.1 } },
+    "carga": { "credito_uuid": "019…", "monto": "350.00", "folio_ticket": "T-ORI-0042-000123", "latitud": 19.4, "longitud": -99.1 } },
   { "uuid_cliente": "019…", "tipo": "visita", "capturado_en": "…",
     "carga": { "resultado": "contactado", "ruta_uuid": "019…", "cliente_uuid": "019…", "latitud": 19.4, "longitud": -99.1 } } ] }
 
@@ -193,9 +193,72 @@ POST /api/v1/sincronizacion/operaciones
 
 **Tipos** (`tipos_operacion` del inicio): `visita` (Rutas; carga = la de `POST /rutas/visitas` sin `uuid`, opcional
 `visita_uuid` para una visita planeada) e `impresion_ticket` (misma forma que una impresión) los implementa
-Sincronización. `pago`, `desembolso_efectivo`, `promesa_pago`, `gestion`, `evidencia`… los registran sus dominios;
-mientras no exista el manejador, la operación queda `en_revision` con `tipo_desconocido` y se puede **reprocesar**
-cuando el manejador exista.
+Sincronización. `pago` (Pagos), `desembolso_efectivo` (Desembolsos), `promesa_pago` y `gestion` (Cobranza) los
+registran sus dominios (ver abajo); `evidencia`… aún no: mientras no exista el manejador, la operación queda
+`en_revision` con `tipo_desconocido` y se puede **reprocesar** cuando el manejador exista.
+
+#### Tipos `pago` y `desembolso_efectivo` (para desarrolladores de la app)
+
+Reglas comunes:
+- **Montos como cadena decimal** con máximo 2 decimales (`"888.49"`). Un número JSON (`888.49`) o más decimales no
+  cumple las reglas: la operación **se registra igual** (nunca se pierde) y queda `en_revision` con `carga_invalida`;
+  es un error de la app que debe corregirse.
+- La hora es la del sobre (`capturado_en`, reloj del dispositivo); el servidor la corrige con el desfase conocido y
+  toma como `fecha_valor` / fecha de entrega la fecha de captura en la zona horaria de la empresa.
+- El operador es el usuario del dispositivo y el efectivo entra/sale de **su** caja (sesión abierta o, si está
+  cerrada o en corte, su sesión de continuidad: `aplicada_con_observacion`). La llave de idempotencia es la operación
+  (`servidor_uuid`): reenviar el mismo `uuid_cliente` nunca duplica.
+- Use `agrupador: "credito:<uuid>"` (o `"solicitud:<uuid>"`) y `secuencia` para conservar el orden por crédito.
+- `latitud`/`longitud`/`precision_metros` son opcionales y quedan en la carga inmutable de la operación.
+
+`pago` (Pagos, `ManejadorPagoOffline`):
+
+```json
+{ "uuid_cliente": "019…", "tipo": "pago", "capturado_en": "2026-12-10T10:31:00-06:00",
+  "secuencia": 1532, "agrupador": "credito:019…",
+  "carga": {
+    "credito_uuid": "019…",            // o "numero_contrato": "ORI26S0001" (uno de los dos)
+    "monto": "350.00",                 // cadena decimal, obligatorio
+    "medio": "efectivo",               // opcional (por omisión efectivo)
+    "referencia_externa": null,        // opcional (terminal, corresponsal)
+    "folio_ticket": "T-ORI-0042-000123", // opcional: folio del bloque del dispositivo impreso en el ticket
+    "caja_uuid": null,                 // opcional: si el usuario opera varias cajas
+    "ruta_uuid": "019…", "cobertura_uuid": "019…", // opcionales: lo que la app cree (del paquete `ruta`)
+    "latitud": 19.43, "longitud": -99.13, "precision_metros": 8 } }
+```
+
+| Resultado | Cuándo | `referencias` |
+|---|---|---|
+| `aplicada` | Pago aplicado sin observaciones | `pago_uuid, pago_folio, recibo_uuid, recibo_folio, folio_ticket` |
+| `aplicada_con_observacion` | `excedente_a_saldo_a_favor`, `credito_liquidado` (todo a saldo a favor), `cobro_en_continuidad`, `cobertura_no_vigente` / `ruta_distinta` (la atribución KPI la decide el servidor), `folio_ticket_desconocido` | ídem |
+| `en_revision` | `credito_no_identificado` (crédito/contrato desconocido: el pago **queda registrado** en revisión de Pagos y el supervisor lo asigna con `POST /pagos/{uuid}/aplicar`), `carga_invalida`, `sin_permiso` (sin `pagos.pago.registrar_campo`: no se crea el pago, la operación queda para el supervisor) | `pago_uuid` cuando el pago se registró |
+
+- La atribución KPI (ruta, cobertura, gestor vigente y gestor operativo = quien cobró, el volante en una cobertura)
+  la calcula Pagos con el historial de Rutas al instante de captura; `ruta_uuid`/`cobertura_uuid` solo se comparan.
+- **Folio del ticket**: si viene `folio_ticket`, se registra el uso en `usos_folio_dispositivo` (tipo `pago`,
+  `operacion_uuid_cliente` = esta operación; idempotente con la bitácora de impresión) y en el historial del pago.
+  El vínculo folio → pago es: `usos_folio_dispositivo.operacion_uuid_cliente` → `operaciones_offline.referencias.pago_uuid`
+  (la tabla `pagos` no tiene columna de folio de ticket).
+- Con `recibo_uuid` la app puede mostrar después el recibo oficial (`GET /pagos/recibos/{uuid}` / `pdf`).
+
+`desembolso_efectivo` (Desembolsos, `ManejadorDesembolsoOffline`):
+
+```json
+{ "uuid_cliente": "019…", "tipo": "desembolso_efectivo", "capturado_en": "2026-12-10T11:05:00-06:00",
+  "agrupador": "solicitud:019…",
+  "carga": {
+    "solicitud_desembolso_uuid": "019…", // obligatorio
+    "monto": "9650.00",                  // cadena decimal = neto a entregar de la solicitud
+    "caja_uuid": null, "ruta_uuid": null, "cobertura_uuid": null, // opcionales (KPI de colocación)
+    "folio_ticket": null,                // opcional (se guarda en los metadatos de la recepción)
+    "latitud": 19.4, "longitud": -99.1, "precision_metros": 10 } }
+```
+
+| Resultado | Cuándo | `referencias` |
+|---|---|---|
+| `aplicada` | Desembolso ejecutado (crédito vigente, movimiento en la caja del gestor) | `recepcion_uuid, desembolso_uuid, credito_uuid` |
+| `aplicada_con_observacion` | `sesion_continuidad`, `efectivo_insuficiente_continuidad`, `contabilizacion_pendiente`, `fondeo_no_asignado`, `ruta_desconocida` / `cobertura_desconocida`… | ídem |
+| `en_revision` | Control del proceso de crédito: `solicitud_inexistente`, `estado_no_ejecutable` (no autorizada), `ya_ejecutada`, `monto_distinto`, `metodo_distinto`, `persona_bloqueada`, `sin_permiso`, `no_aplicable`; o `carga_invalida` | `recepcion_uuid` (la entrega queda registrada en `recepciones_desembolso_campo` con alerta `desembolsos.entrega_campo_en_revision`) |
 
 ### 5. Reintentos, backoff y retención local
 

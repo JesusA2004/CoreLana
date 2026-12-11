@@ -52,7 +52,7 @@ it('en un lote con operaciones defectuosas conserva todas: aplica las buenas y d
     $buena = sinOp('visita', sinCargaVisita($this->ruta));
     $refInexistente = sinOp('visita', sinCargaVisita($this->ruta, ['cliente_uuid' => (string) Str::uuid7()]));
     $cargaInvalida = sinOp('visita', ['ruta_uuid' => $this->ruta->uuid]);
-    $desconocida = sinOp('pago', ['monto' => '150.00', 'credito_uuid' => (string) Str::uuid7()]);
+    $desconocida = sinOp('tipo_futuro', ['monto' => '150.00', 'credito_uuid' => (string) Str::uuid7()]);
     $falla = sinOp('prueba_falla', []);
     $sinTipo = ['uuid_cliente' => (string) Str::uuid7(), 'capturado_en' => now()->toIso8601String(), 'carga' => []];
 
@@ -129,7 +129,7 @@ it('maneja la llegada en desorden: aplica por secuencia dentro del lote y observ
     sinSubir($this, [$op2, $op1])->assertOk();
     expect(ManejadorPruebaOrden::$orden)->toBe([1, 2]);
 
-    // La 3 (sin manejador aún) queda en revisión; la 4 del mismo crédito se aplica con observación de orden.
+    // La 3 (pago con carga incompleta) queda en revisión; la 4 del mismo crédito se aplica con observación de orden.
     sinSubir($this, [$op4, $op3])->assertOk()
         ->assertJsonPath('data.1.estado', 'en_revision')
         ->assertJsonPath('data.0.estado', 'aplicada_con_observacion')

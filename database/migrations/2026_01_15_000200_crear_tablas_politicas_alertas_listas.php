@@ -32,6 +32,7 @@ return new class extends Migration
             $table->timestampsTz();
 
             $table->unique(['empresa_id', 'clave', 'version']);
+            $table->unique(['empresa_id', 'id']);
             $table->index(['empresa_id', 'estado', 'producto_crediticio_id']);
         });
         DB::statement("ALTER TABLE politicas_riesgo ADD CONSTRAINT politicas_riesgo_estado_chk CHECK (estado IN ('borrador','publicada','retirada'))");
@@ -88,11 +89,18 @@ return new class extends Migration
             $table->timestampTz('evaluado_en');
             $table->timestampsTz();
 
+            $table->unique(['empresa_id', 'id']);
             $table->index(['empresa_id', 'persona_id', 'evaluado_en']);
             $table->index(['empresa_id', 'solicitud_credito_id']);
         });
         DB::statement("ALTER TABLE evaluaciones_riesgo ADD CONSTRAINT evaluaciones_riesgo_resultado_chk CHECK (resultado IN ('aprobar','revisar','rechazar'))");
         DB::statement('CREATE TRIGGER evaluaciones_riesgo_inmutable BEFORE UPDATE OR DELETE ON evaluaciones_riesgo FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
+        // FK hacia atrás (patrón acordado): evaluaciones_crediticias (Originación, 2026_01_08) guarda la
+        // evaluación de riesgo y la política aplicada; compuestas por empresa.
+        DB::statement('ALTER TABLE evaluaciones_crediticias ADD CONSTRAINT evaluaciones_crediticias_evaluacion_riesgo_fk
+            FOREIGN KEY (empresa_id, evaluacion_riesgo_id) REFERENCES evaluaciones_riesgo (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE evaluaciones_crediticias ADD CONSTRAINT evaluaciones_crediticias_politica_riesgo_fk
+            FOREIGN KEY (empresa_id, politica_riesgo_id) REFERENCES politicas_riesgo (empresa_id, id) ON DELETE RESTRICT');
 
         Schema::create('alertas_riesgo', function (Blueprint $table) {
             $table->id();
@@ -191,6 +199,8 @@ return new class extends Migration
         Schema::dropIfExists('registros_lista_control');
         Schema::dropIfExists('listas_control');
         Schema::dropIfExists('alertas_riesgo');
+        DB::statement('ALTER TABLE IF EXISTS evaluaciones_crediticias DROP CONSTRAINT IF EXISTS evaluaciones_crediticias_evaluacion_riesgo_fk');
+        DB::statement('ALTER TABLE IF EXISTS evaluaciones_crediticias DROP CONSTRAINT IF EXISTS evaluaciones_crediticias_politica_riesgo_fk');
         Schema::dropIfExists('evaluaciones_riesgo');
         DB::unprepared('DROP TRIGGER IF EXISTS reglas_politica_riesgo_borrador ON reglas_politica_riesgo');
         Schema::dropIfExists('reglas_politica_riesgo');

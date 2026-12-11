@@ -168,6 +168,15 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'grupo_solidario_id'])->references(['empresa_id', 'id'])->on('grupos_solidarios')->restrictOnDelete();
         });
         DB::statement('CREATE TRIGGER historial_estado_grupo_inmutable BEFORE UPDATE OR DELETE ON historial_estado_grupo FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
+
+        // FK hacia atrás (patrón acordado): Originación (2026_01_08) y Créditos (2026_01_09) guardan el grupo
+        // antes de que exista esta tabla; la restricción la agrega el dominio referenciado (compuesta por empresa).
+        DB::statement('ALTER TABLE solicitudes_credito ADD CONSTRAINT solicitudes_credito_grupo_fk
+            FOREIGN KEY (empresa_id, grupo_id) REFERENCES grupos_solidarios (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE condiciones_aprobadas ADD CONSTRAINT condiciones_aprobadas_grupo_fk
+            FOREIGN KEY (empresa_id, grupo_id) REFERENCES grupos_solidarios (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE creditos ADD CONSTRAINT creditos_grupo_fk
+            FOREIGN KEY (empresa_id, grupo_id) REFERENCES grupos_solidarios (empresa_id, id) ON DELETE RESTRICT');
     }
 
     public function down(): void
@@ -176,6 +185,9 @@ return new class extends Migration
         Schema::dropIfExists('participaciones_ciclo');
         Schema::dropIfExists('ciclos_grupo');
         Schema::dropIfExists('integrantes_grupo');
+        DB::statement('ALTER TABLE IF EXISTS solicitudes_credito DROP CONSTRAINT IF EXISTS solicitudes_credito_grupo_fk');
+        DB::statement('ALTER TABLE IF EXISTS condiciones_aprobadas DROP CONSTRAINT IF EXISTS condiciones_aprobadas_grupo_fk');
+        DB::statement('ALTER TABLE IF EXISTS creditos DROP CONSTRAINT IF EXISTS creditos_grupo_fk');
         Schema::dropIfExists('grupos_solidarios');
         Schema::dropIfExists('politicas_integrantes_grupo');
     }

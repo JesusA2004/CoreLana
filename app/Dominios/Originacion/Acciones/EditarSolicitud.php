@@ -9,6 +9,7 @@ use App\Dominios\Originacion\Excepciones\ErrorOriginacion;
 use App\Dominios\Originacion\Modelos\SolicitudCredito;
 use App\Dominios\Originacion\Servicios\MaquinaEstadosSolicitud;
 use App\Dominios\Originacion\Servicios\ResolutorNivelAprobacion;
+use App\Dominios\Originacion\Servicios\ValidadorReferenciasSolicitud;
 use App\Dominios\Originacion\Servicios\VerificadorSolicitud;
 use App\Dominios\Productos\Servicios\ConsultaConfiguracionProducto;
 use App\Models\User;
@@ -22,7 +23,8 @@ use Illuminate\Support\Facades\DB;
  */
 final class EditarSolicitud
 {
-    private const CAMPOS = ['monto_solicitado', 'plazo', 'frecuencia', 'periodos_gracia', 'destino', 'destino_detalle', 'fecha_desembolso_estimada', 'fecha_primer_pago_estimada'];
+    private const CAMPOS = ['monto_solicitado', 'plazo', 'frecuencia', 'periodos_gracia', 'destino', 'destino_detalle', 'fecha_desembolso_estimada', 'fecha_primer_pago_estimada',
+        'fuente_fondeo_id', 'grupo_id', 'ruta_id'];
 
     public function __construct(
         private readonly MaquinaEstadosSolicitud $maquina,
@@ -30,10 +32,11 @@ final class EditarSolicitud
         private readonly ResolutorNivelAprobacion $niveles,
         private readonly ConsultaConfiguracionProducto $productos,
         private readonly Auditoria $auditoria,
+        private readonly ValidadorReferenciasSolicitud $referencias,
     ) {}
 
     /**
-     * @param  array<string, mixed>  $datos  Validados (monto como cadena)
+     * @param  array<string, mixed>  $datos  Validados (monto como cadena; fuente_fondeo_id/grupo_id/ruta_id ya resueltos desde uuid)
      */
     public function ejecutar(SolicitudCredito $s, array $datos, User $usuario): SolicitudCredito
     {
@@ -51,6 +54,7 @@ final class EditarSolicitud
                 $datos['frecuencia'] = Frecuencia::from((string) $datos['frecuencia']);
             }
             $fila->fill(array_intersect_key($datos, array_flip(self::CAMPOS)));
+            $this->referencias->validar($fila);
 
             $version = $this->productos->versionCompleta($fila->version_producto_id);
             VerificadorSolicitud::exigirSinRechazos($this->verificador->verificar($fila, $version, MomentoVerificacion::Captura, [$usuario]));

@@ -11,6 +11,7 @@ use App\Dominios\Originacion\Modelos\Prospecto;
 use App\Dominios\Originacion\Modelos\SolicitudCredito;
 use App\Dominios\Originacion\Servicios\MaquinaEstadosSolicitud;
 use App\Dominios\Originacion\Servicios\ResolutorNivelAprobacion;
+use App\Dominios\Originacion\Servicios\ValidadorReferenciasSolicitud;
 use App\Dominios\Originacion\Servicios\VerificadorSolicitud;
 use App\Dominios\Personas\Modelos\Cliente;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
@@ -40,6 +41,7 @@ final class CapturarSolicitud
         private readonly MaquinaEstadosSolicitud $maquina,
         private readonly ResolutorNivelAprobacion $niveles,
         private readonly Folios $folios,
+        private readonly ValidadorReferenciasSolicitud $referencias,
     ) {}
 
     /**
@@ -91,7 +93,7 @@ final class CapturarSolicitud
     /**
      * @param  array<string, mixed>  $d  cliente_id, producto (ProductoCrediticio), sucursal_id, nodo_id?, ejecutivo_usuario_id?,
      *                                   gestor_usuario_id?, promotor_usuario_id?, coordinador_usuario_id?, origen_credito?, fuente_fondeo_id?,
-     *                                   grupo_id?, ruta_id?, medio_divulgacion?, subestatus?, prospecto_id?, monto (string), plazo, frecuencia,
+     *                                   grupo_id?, ruta_id? (ids internos ya resueltos desde uuid en la empresa), medio_divulgacion?, subestatus?, prospecto_id?, monto (string), plazo, frecuencia,
      *                                   periodos_gracia?, destino, destino_detalle?, canal, fecha_solicitud?, fecha_desembolso_estimada,
      *                                   fecha_primer_pago_estimada?
      * @return array{0: SolicitudCredito, 1: VersionProducto}
@@ -145,6 +147,7 @@ final class CapturarSolicitud
             'fecha_desembolso_estimada' => (string) $d['fecha_desembolso_estimada'],
             'fecha_primer_pago_estimada' => $d['fecha_primer_pago_estimada'] ?? null,
         ]);
+        $this->referencias->validar($solicitud);
 
         return [$solicitud, $version];
     }

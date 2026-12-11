@@ -2,6 +2,11 @@
 
 namespace App\Dominios\Originacion\Http\Controladores;
 
+use App\Dominios\Fondeo\Datos\ResultadoElegibilidad;
+use App\Dominios\Fondeo\Modelos\FuenteFondeo;
+use App\Dominios\Fondeo\Permisos as PermisosFondeo;
+use App\Dominios\Fondeo\Servicios\AsignadorFuenteFondeo;
+use App\Dominios\Grupos\Modelos\GrupoSolidario;
 use App\Dominios\MotorFinanciero\Enums\Frecuencia;
 use App\Dominios\Organizacion\Modelos\NodoOperativo;
 use App\Dominios\Organizacion\Modelos\Sucursal;
@@ -44,15 +49,20 @@ use App\Dominios\Originacion\Modelos\SolicitudCredito;
 use App\Dominios\Originacion\Modelos\VerificacionSolicitud;
 use App\Dominios\Originacion\Permisos;
 use App\Dominios\Originacion\Servicios\AmbitoSolicitud;
+use App\Dominios\Originacion\Servicios\ContextoElegibilidadSolicitud;
 use App\Dominios\Originacion\Servicios\ControlAprobacion;
 use App\Dominios\Originacion\Servicios\SimuladorOriginacion;
 use App\Dominios\Originacion\Servicios\VerificadorSolicitud;
 use App\Dominios\Personas\Modelos\Cliente;
+use App\Dominios\Personas\Modelos\Consentimiento;
 use App\Dominios\Personas\Modelos\Persona;
 use App\Dominios\Productos\Datos\SolicitudSimulacion;
 use App\Dominios\Productos\Http\Solicitudes\DecimalCadena;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
 use App\Dominios\Productos\Servicios\ConsultaConfiguracionProducto;
+use App\Dominios\Riesgos\Enums\TipoConsultaBuro;
+use App\Dominios\Riesgos\Permisos as PermisosRiesgos;
+use App\Dominios\Rutas\Modelos\Ruta;
 use App\Nucleo\Dinero\Decimal;
 use App\Nucleo\Rendimiento\PrecargaUuids;
 use DateTimeImmutable;
@@ -111,7 +121,7 @@ final class SolicitudesControlador extends ControladorOriginacion
         $pagina = $q->cursorPaginate($this->porPagina($request));
 
         // uuid de usuarios precargados en lote (sin N+1); serializa dentro de la precarga.
-        return PrecargaUuids::durante($pagina->items(), ['ejecutivo_usuario_id' => 'users', 'gestor_usuario_id' => 'users', 'analista_usuario_id' => 'users', 'capturado_por' => 'users', 'promotor_usuario_id' => 'users', 'coordinador_usuario_id' => 'users'], fn () => SolicitudRecurso::collection($pagina)->response($request));
+        return PrecargaUuids::durante($pagina->items(), ['ejecutivo_usuario_id' => 'users', 'gestor_usuario_id' => 'users', 'analista_usuario_id' => 'users', 'capturado_por' => 'users', 'promotor_usuario_id' => 'users', 'coordinador_usuario_id' => 'users', 'fuente_fondeo_id' => 'fuentes_fondeo', 'grupo_id' => 'grupos_solidarios', 'ruta_id' => 'rutas'], fn () => SolicitudRecurso::collection($pagina)->response($request));
     }
 
     public function store(Request $request, CapturarSolicitud $accion): JsonResponse
@@ -127,9 +137,9 @@ final class SolicitudesControlador extends ControladorOriginacion
             'promotor' => ['sometimes', 'nullable', 'uuid'],
             'coordinador' => ['sometimes', 'nullable', 'uuid'],
             'origen_credito' => ['sometimes', Rule::in(Catalogos::ORIGENES_CREDITO)],
-            'fuente_fondeo_id' => ['sometimes', 'nullable', 'integer:strict', 'min:1'],
-            'grupo_id' => ['sometimes', 'nullable', 'integer:strict', 'min:1'],
-            'ruta_id' => ['sometimes', 'nullable', 'integer:strict', 'min:1'],
+            'fuente_fondeo_uuid' => ['sometimes', 'nullable', 'uuid'],
+            'grupo_uuid' => ['sometimes', 'nullable', 'uuid'],
+            'ruta_uuid' => ['sometimes', 'nullable', 'uuid'],
             'medio_divulgacion' => ['sometimes', 'nullable', 'string', self::CODIGO],
             'subestatus' => ['sometimes', 'nullable', 'string', self::CODIGO],
             'etiquetas' => ['sometimes', 'array', 'max:20'],
@@ -165,8 +175,8 @@ final class SolicitudesControlador extends ControladorOriginacion
             'gestor_usuario_id' => $this->idUsuario($v['gestor'] ?? null, 'gestor'),
             'promotor_usuario_id' => $this->idUsuario($v['promotor'] ?? null, 'promotor'),
             'coordinador_usuario_id' => $this->idUsuario($v['coordinador'] ?? null, 'coordinador'),
-        ] + array_intersect_key($v, array_flip([
-            'origen_credito', 'fuente_fondeo_id', 'grupo_id', 'ruta_id', 'medio_divulgacion', 'subestatus', 'etiquetas',
+        ] + $this->referencias($v) + array_intersect_key($v, array_flip([
+            'origen_credito', 'medio_divulgacion', 'subestatus', 'etiquetas',
             'monto', 'plazo', 'frecuencia', 'periodos_gracia', 'destino', 'destino_detalle', 'canal', 'fecha_desembolso_estimada', 'fecha_primer_pago_estimada',
         ]));
         $datos = array_filter($datos, fn ($x) => $x !== null);
@@ -200,9 +210,12 @@ final class SolicitudesControlador extends ControladorOriginacion
             'destino_detalle' => ['sometimes', 'nullable', 'string', 'max:500'],
             'fecha_desembolso_estimada' => ['sometimes', 'date_format:Y-m-d'],
             'fecha_primer_pago_estimada' => ['sometimes', 'nullable', 'date_format:Y-m-d'],
+            'fuente_fondeo_uuid' => ['sometimes', 'nullable', 'uuid'],
+            'grupo_uuid' => ['sometimes', 'nullable', 'uuid'],
+            'ruta_uuid' => ['sometimes', 'nullable', 'uuid'],
         ]);
 
-        return $this->respuesta($accion->ejecutar($solicitud, $v, $usuario));
+        return $this->respuesta($accion->ejecutar($solicitud, $this->referencias($v) + $v, $usuario));
     }
 
     public function historial(Request $request, SolicitudCredito $solicitud): JsonResponse
@@ -304,7 +317,23 @@ final class SolicitudesControlador extends ControladorOriginacion
     public function evaluar(Request $request, SolicitudCredito $solicitud, EvaluarSolicitud $accion): JsonResponse
     {
         $usuario = $this->autorizarSolicitud($request, Permisos::SOLICITUD_EVALUAR, $solicitud);
-        $evaluacion = $accion->ejecutar($solicitud, $usuario);
+        $v = $request->validate([
+            'consultar_buro' => ['sometimes', 'boolean:strict'],
+            'consentimiento' => ['sometimes', 'nullable', 'uuid'],
+            'tipo_consulta' => ['sometimes', Rule::enum(TipoConsultaBuro::class)],
+        ]);
+        $consultar = (bool) ($v['consultar_buro'] ?? false);
+        if ($consultar) {
+            // Consultar buró es una acción propia de Riesgos con su permiso (sensible).
+            $this->autorizarSolicitud($request, PermisosRiesgos::CONSULTA_SOLICITAR, $solicitud);
+        }
+        $evaluacion = $accion->ejecutar(
+            $solicitud,
+            $usuario,
+            $consultar,
+            $this->id(Consentimiento::class, $v['consentimiento'] ?? null, 'consentimiento'),
+            TipoConsultaBuro::from((string) ($v['tipo_consulta'] ?? TipoConsultaBuro::InformeCompleto->value)),
+        );
         $evaluacion->load('resultadosReglas');
 
         return response()->json(['data' => Presentador::evaluacion($evaluacion)], 201);
@@ -531,6 +560,41 @@ final class SolicitudesControlador extends ControladorOriginacion
     private function respuesta(SolicitudCredito $s): JsonResponse
     {
         return response()->json(['data' => $this->presentar($s)]);
+    }
+
+    /**
+     * Fuentes de fondeo y su elegibilidad para la solicitud (AsignadorFuenteFondeo de Fondeo), por
+     * prioridad y con motivos de rechazo. Solo consulta: la asignación la hace Desembolsos al activar.
+     */
+    public function fuentesFondeo(Request $request, SolicitudCredito $solicitud, AsignadorFuenteFondeo $asignador): JsonResponse
+    {
+        $this->autorizarSolicitud($request, Permisos::SOLICITUD_VER, $solicitud);
+        $this->autorizarSolicitud($request, PermisosFondeo::FUENTE_ELEGIBILIDAD, $solicitud);
+
+        $resultados = $asignador->evaluar(ContextoElegibilidadSolicitud::de($solicitud));
+
+        return response()->json(['data' => array_map(fn (ResultadoElegibilidad $r) => $r->aArreglo() + [
+            'seleccionada' => $r->fuente->id === $solicitud->fuente_fondeo_id,
+        ], $resultados)]);
+    }
+
+    /**
+     * uuid de fuente de fondeo, grupo y ruta → ids internos dentro de la empresa (422 si no existen).
+     * Solo incluye las llaves enviadas (null = quitar la referencia).
+     *
+     * @param  array<string, mixed>  $v
+     * @return array<string, int|null>
+     */
+    private function referencias(array $v): array
+    {
+        $r = [];
+        foreach (['fuente_fondeo_uuid' => [FuenteFondeo::class, 'fuente_fondeo_id'], 'grupo_uuid' => [GrupoSolidario::class, 'grupo_id'], 'ruta_uuid' => [Ruta::class, 'ruta_id']] as $campo => [$modelo, $columna]) {
+            if (array_key_exists($campo, $v)) {
+                $r[$columna] = $this->id($modelo, $v[$campo], $campo);
+            }
+        }
+
+        return $r;
     }
 
     /**

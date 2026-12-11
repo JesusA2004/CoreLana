@@ -119,8 +119,23 @@ Los permisos están en `Permisos.php` y el ámbito es la sucursal del crédito.
 **App cliente** (solo créditos propios, `Cache-Control: no-store`): `GET /mis-creditos`, `/mis-creditos/{uuid}`, `/calendario`, `/saldo`, `/cuenta-deposito`. La cuenta de depósito se lee en tiempo real de Tesorería, junto con la referencia de pago.
 
 ## 10. Pendientes
-- Castigo, renovación y reestructura: hoy solo existen los estados. Los implementa Reestructuras mediante una nueva versión de condiciones.
+- Castigo, renovación y reestructura: ver §11 (API para Reestructuras). El estado final `reestructurado` no se usa para la reestructura del mismo crédito (bloquearía la cobranza).
 - Consumo automático del saldo a favor en pagos posteriores.
 - Penalización por liquidación en la liquidación automática.
 - Asignación de fuente de fondeo al activar.
 - Devengo del periodo partido tras un abono a capital: la cuota nueva devenga desde la fecha del abono, sin descontar lo devengado por la reemplazada.
+
+## 11. API para Reestructuras
+
+Clases ADITIVAS (no cambian el comportamiento de `ServicioCredito`): `Servicios/ReestructuradorCredito`, `Datos/DatosNuevaVersionCondiciones`, `Datos/ProyeccionNuevaVersion`, `Datos/DatosCastigo`. Las usa el dominio Reestructuras (docs/reestructuras.md).
+
+**`proyectar(Credito, DatosNuevaVersionCondiciones): ProyeccionNuevaVersion`**: solo lectura (simulación).
+**`aplicarNuevaVersionCondiciones(DatosNuevaVersionCondiciones): array`**: una transacción, bloquea la fila del crédito, idempotente por `origenUuid` (movimiento `recalculo` con `origen_tipo = reestructura`).
+- Fecha efectiva F. Cuotas vencidas (vencimiento < F) con saldo: el capital pasa al nuevo principal; el interés/IVA y el moratorio/IVA pasan a capital solo si se capitalizan (`capitalizarIntereses`, `capitalizarMoratorios`); lo demás queda exigible en esas cuotas. Si una vencida queda en cero, se reemplaza.
+- Cuota en curso y futuras: se reemplazan (`estado = reemplazada`, `vigente = false`, nunca se borran). Los cargos por evento pasan a la primera cuota nueva. Se rechaza (`creditos.reestructura_con_abonos_adelantados`) si tienen abonos a conceptos distintos de capital.
+- El calendario nuevo inicia en el inicio de la cuota en curso, con numeración consecutiva tras la última cuota que queda vigente. Hay versión de condiciones nueva (`motivo = reestructura`); la anterior se conserva.
+- Ajustes (−saldo) sobre lo reemplazado y cargos de lo nuevo en el mismo movimiento. Σ detalles = proyección (VerificadorIntegridad).
+- El estado no cambia: la cartera vencida reestructurada sigue vencida hasta el pago sostenido (CNBV). `subestatus = reestructurado`.
+- Contabilidad: evento `reestructura.capitalizada` con conceptos `interes`, `iva_interes`, `moratorio`, `iva_moratorio` (sufijo `_vencido` en cartera vencida). Reestructuras instala la regla. Outbox `creditos.credito_reestructurado`.
+
+**`castigar(DatosCastigo): array`**: requiere estado `vencido` (`creditos.castigo_requiere_cartera_vencida`). Asienta el moratorio, crea un movimiento `castigo` (clase `CASTIGO`, sin renglones: el saldo NO se extingue), pasa a `castigado` con `castigado_en` y contabiliza `castigo.aplicado`: `capital` (menos el capital no reservado), `capital_no_reservado`, `interes`, `iva_interes` y `moratorio`, más `registro_orden` = total en cuentas de orden 7.1.02/7.2.02. Idempotente por `origenUuid`. Outbox `creditos.credito_castigado`. Los pagos posteriores se siguen aplicando con la observación `recuperacion_cartera_castigada`.

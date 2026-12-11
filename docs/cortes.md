@@ -20,7 +20,7 @@ API: `GET/POST /api/v1/reportes/calendarios`, `PATCH /{uuid}`, `POST /vista-prev
 ## 2. Cortes (`cortes`, `historial_estados_corte`)
 Tipos: `cartera`, `cobranza`, `caja`, `contable`. Estados: `abierto → cerrando → cerrado`. Un corte cerrado nunca se reabre.
 
-> Nombre de tabla: CLAUDE.md lista `cortes_cartera`; la tabla se llama `cortes` porque cubre los cuatro tipos. **Pendiente: el coordinador debe actualizar CLAUDE.md.**
+> Nombre de tabla: `cortes` (cubre los cuatro tipos; CLAUDE.md ya lo refleja).
 
 Cierre (`ServicioCortes::cerrar(tipo, fecha, usuario, ?corrige)`):
 1. Transacción corta con candado consultivo por (empresa, tipo): crea o toma el corte abierto, valida que la fecha sea posterior al último cerrado, fija `cerrado_en = now()` (**instante de cierre**), versiones de KPI vigentes y periodo; pasa a `cerrando`.
@@ -45,9 +45,20 @@ API: `GET /api/v1/reportes/cortes`, `GET /{uuid}` (historial y snapshots), `GET 
 
 Ayudas: `Servicios\FuenteMovimientosCorteTabla` (basta con implementar `tabla()`, `clave()` y `tipoCorte()`) y `Servicios\EscritorSnapshotCartera::reemplazar($corte, iterable $filas)`, que valida columnas, crea la partición, inserta por lotes y devuelve sumas de control.
 
-**Requisitos para los dueños de las tablas de movimientos:**
-- `movimientos_credito` y `movimientos_caja` usan `corelana_prohibir_modificacion()`, que bloquea también el UPDATE de `corte_id`. Deben cambiar su trigger a `corelana_prohibir_modificacion_salvo_corte()`, que solo permite pasar `corte_id` de NULL a un valor y ninguna otra modificación. Hoy esa función está en la migración 2026_01_17_000200; **se recomienda moverla a la migración de Núcleo (2026_01_01)**, porque las migraciones anteriores a la 17 no pueden referenciarla.
-- Gastos: la tabla `gastos` aún no tiene `corte_id`. Se necesita `corte_id` FK a `cortes(empresa_id, id)`, el índice `(empresa_id, corte_id)` y que el trigger `gastos_validar` permita asignar `corte_id`. Después, Gastos registra `FuenteMovimientosCorteTabla` con `tabla() = 'gastos'` y tipo `contable` o `caja`.
+**Inmutabilidad y asignación de corte (implementado):**
+- `corelana_prohibir_modificacion_salvo_corte()` vive en la migración del Núcleo (2026_01_01_000100): el UPDATE solo pasa si la ÚNICA columna que cambia es `corte_id` y va de NULL a un valor; todo lo demás y todo DELETE fallan.
+- La usan `movimientos_credito` (Créditos) y `movimientos_caja` (Caja). Sus FK `(empresa_id, corte_id) → cortes` las agrega la migración 2026_01_17_000200 (dueña de `cortes`).
+- `gastos` tiene `corte_id` con FK propia e índice `(empresa_id, corte_id)`; `gastos_validar` solo admite `corte_id` NULL → valor en gastos aplicados (pagado/comprobado/reversado) y sin otros cambios.
+
+**Fuentes y proveedores registrados** (AppServiceProvider, etiquetas):
+| Clase | Clave | Tipo de corte | Instante |
+|---|---|---|---|
+| `Creditos\Reportes\FuenteCorteMovimientosCredito` | `creditos.movimientos_credito` | cartera | `registrado_en` |
+| `Caja\Reportes\FuenteCorteMovimientosCaja` | `caja.movimientos_caja` | caja | `registrado_en` |
+| `Gastos\Reportes\FuenteCorteGastos` | `gastos.gastos` | contable | `pagado_en` (solo gastos aplicados) |
+| `Creditos\Reportes\ProveedorSnapshotCarteraCreditos` (snapshot) | `creditos.cartera` | cartera | — |
+
+El snapshot de cartera se reconstruye desde el libro: solo movimientos con `corte_id` de cortes de cartera con secuencia ≤ la del corte; plan al corte = cuotas del calendario más reciente con cargos asentados; días/tramo con `MetricasDias` a la fecha de corte; estado del historial a `cerrado_en`; gestor = titular vigente a `cerrado_en`. Seguros se suman a «Cargos calendario» (desglose en `datos_extra`). No copia domicilio, teléfonos ni aval (PII).
 
 ## 4. Definiciones de KPI (`definiciones_kpi`)
 Están versionadas por `clave`: `version`, `formula` legible, `parametros` JSON y vigencia (`vigente_desde/hasta`).

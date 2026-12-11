@@ -17,7 +17,9 @@ use Illuminate\Support\Facades\Schema;
  *    llevan el importe negado). Σ detalles por concepto y efecto = proyección en conceptos_cuota.
  *  - devengos: interés ordinario devengado por crédito y día (escala 12), idempotente por
  *    (crédito, fecha, tipo).
- * Ambas tablas del libro: corelana_prohibir_modificacion. corte_id sin FK (Cortes, 2026_01_17).
+ * Libro inmutable: detalles y devengos con corelana_prohibir_modificacion; movimientos_credito con
+ * corelana_prohibir_modificacion_salvo_corte (solo asignar corte_id una vez). La FK de corte_id la
+ * agrega Reportes (2026_01_17_000200), dueño de cortes.
  */
 return new class extends Migration
 {
@@ -117,7 +119,9 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'cuota_id'])->references(['empresa_id', 'id'])->on('cuotas')->restrictOnDelete();
         });
 
-        foreach (['movimientos_credito', 'detalles_movimiento_credito', 'devengos'] as $tabla) {
+        // movimientos_credito: inmutable salvo la asignación única de corte_id (NULL → valor) al cerrar un corte (ADR 0005).
+        DB::unprepared('CREATE TRIGGER movimientos_credito_inmutable BEFORE UPDATE OR DELETE ON movimientos_credito FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion_salvo_corte();');
+        foreach (['detalles_movimiento_credito', 'devengos'] as $tabla) {
             DB::unprepared("CREATE TRIGGER {$tabla}_inmutable BEFORE UPDATE OR DELETE ON {$tabla} FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion();");
         }
     }

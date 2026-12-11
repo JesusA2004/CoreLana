@@ -17,6 +17,30 @@ Campos de paridad con Lendus en `solicitudes_credito`: `promotor_usuario_id`, `c
 `origen_credito`, `fuente_fondeo_id`, `grupo_id`, `ruta_id`, `subestatus`, más las etiquetas en una tabla hija.
 `contratos.numero_reca` admite NULL.
 
+**FK hacia atrás** (patrón acordado cuando la tabla referenciada es de un dominio con migración posterior): la
+restricción compuesta `(empresa_id, x_id) → tabla(empresa_id, id)` la agrega la migración del dominio referenciado con
+`ALTER TABLE ... ADD CONSTRAINT` (y la quita en su `down()`):
+
+| Columna | Restricción agregada en |
+|---|---|
+| `solicitudes_credito.fuente_fondeo_id`, `condiciones_aprobadas.fuente_fondeo_id`, `creditos.fuente_fondeo_id` | Fondeo `2026_01_20_000100` |
+| `solicitudes_credito.grupo_id`, `condiciones_aprobadas.grupo_id`, `creditos.grupo_id` | Grupos `2026_01_20_000200` |
+| `solicitudes_credito.ruta_id`, `creditos.ruta_id` | Rutas `2026_01_13_000100` |
+| `evaluaciones_crediticias.consulta_buro_id` | Riesgos `2026_01_15_000100` |
+| `evaluaciones_crediticias.evaluacion_riesgo_id`, `.politica_riesgo_id` | Riesgos `2026_01_15_000200` |
+
+**API solo con uuid**: alta y edición (en captura/devuelta) aceptan `fuente_fondeo_uuid`, `grupo_uuid` y `ruta_uuid`
+(resueltos dentro de la empresa; uno de otra empresa ⇒ 422) y la respuesta los expone igual; nunca ids internos.
+`ValidadorReferenciasSolicitud`: fuente `activa`; grupo `formacion|activo` de la misma sucursal; ruta `activa` de la misma
+sucursal. `condiciones_aprobadas` expone `version_producto_uuid`, `fuente_fondeo_uuid` y `grupo_uuid`.
+Créditos (`crearDesdeSolicitud`) copia `fuente_fondeo_id`/`grupo_id` de las condiciones aprobadas y `ruta_id` de la solicitud.
+
+**Fondeo**: `GET solicitudes/{uuid}/fuentes-fondeo` (permisos `originacion.solicitud.ver` + `fondeo.fuente.evaluar_elegibilidad`)
+devuelve `AsignadorFuenteFondeo::evaluar()` con el contexto de la solicitud (`ContextoElegibilidadSolicitud`:
+plazo en días = ⌈plazo × 365 / periodos por año⌉) y marca la fuente `seleccionada`. Originación solo registra la fuente
+elegida; la **asignación** (`AsignadorFuenteFondeo::asignar`, con bloqueo de la fuente) la hace Desembolsos al activar el
+crédito y, si falla, queda como observación `fondeo_no_asignado` sin detener el desembolso (ADR 0006).
+
 ## Máquina de estados
 
 ```
@@ -63,6 +87,33 @@ cumple = disponible > 0 ∧ cuota_mensual ≤ capacidad
 
 La cuota se obtiene del Motor financiero. No se usa float. Las reglas son versionadas y llevan
 operadores y puntaje. Las visitas calculan la distancia al domicilio con `ST_Distance`.
+
+### Integración con Riesgos (`EvaluarSolicitud`)
+
+`POST solicitudes/{uuid}/evaluar` acepta `consultar_buro` (bool estricto), `consentimiento` (uuid, opcional) y
+`tipo_consulta` (`informe_completo` por defecto).
+
+1. Si `consultar_buro=true` (exige además `riesgos.consulta.solicitar`), **antes de abrir la transacción** y sin bloquear
+   filas se valida que la solicitud esté `en_analisis` con estudio, y se llama a `ServicioConsultasBuro::consultar()`
+   (Riesgos). Si se invoca dentro de una transacción lanza `LogicException` (ADR 0006). Consentimiento: el indicado o
+   el más reciente ya otorgado y no revocado de la persona; sin él responde 409 `sin_consentimiento_buro`; Riesgos
+   verifica que sea válido, vigente y previo (falla cerrado, `riesgos.consentimiento_*`). Se respetan la ventana de
+   reutilización y el límite diario. Una falla del proveedor deja la consulta `fallida` y la evaluación continúa.
+2. En la transacción (con la solicitud bloqueada) se calculan capacidad y pre-scoring (`decision_reglas`) y se llama a
+   `EvaluacionRiesgoCredito::evaluar()` con `ratio_cuota_ingreso`, `endeudamiento` = (pagos de deudas + cuota mensual
+   equivalente) / ingreso total (escala 12; NULL sin ingreso), `edad`, `antiguedad_negocio_meses`, `anios_residencia`,
+   `monto_solicitado` y `ciclo_cliente`. Buró y listas los obtiene Riesgos (última consulta válida ≤ 90 días).
+   Sin política publicada: 409 `riesgos.sin_politica_publicada` (falla cerrado, no se crea evaluación).
+3. `evaluaciones_crediticias` guarda (inmutable): `evaluacion_riesgo_id`, `politica_riesgo_id`, `politica_riesgo_clave`,
+   `politica_riesgo_version`, `resultado_riesgo`, `motivos_riesgo` (clave, variable, operador, umbral, observado,
+   resultado, explicación), `score_buro`, `consulta_buro_id`, `decision_reglas` y `decision_sugerida` = la más severa
+   de ambas (CHECK en PostgreSQL). Sigue siendo **solo sugerencia**: no cambia el estado.
+
+La API expone en cada evaluación `riesgo` (`evaluacion_riesgo`, `politica{uuid,clave,version}`, `resultado`, `motivos`,
+`score_buro`, `consulta_buro`) por uuid. El dictamen trae `evaluacion` (resumen con `riesgo`) y la agenda de la sesión
+de comité trae la evaluación vigente de cada solicitud. Bloqueos de persona y listas de control (una coincidencia
+confirmada crea un bloqueo PLD) siguen siendo **controles duros** de `VerificadorSolicitud` en captura, aprobación y
+lista para desembolso, independientes de la sugerencia.
 
 ## Número de contrato
 
@@ -124,6 +175,5 @@ Cuando la solicitud pasa a `lista_para_desembolso`, el outbox emite
 
 ## Pendientes
 
-- Falta la FK de `fuente_fondeo_id`/`grupo_id`, porque sus tablas se crean en `2026_01_20_*`. Hoy se validan en la aplicación.
 - La exposición del cliente usa `ConsultaExposicionClienteNula` hasta que Créditos publique su implementación.
-- Buró: por ahora solo un placeholder; la integración real corresponde a Riesgos.
+- `evaluar` no usa Idempotency-Key: la ventana de reutilización de Riesgos evita cobrar dos veces la misma consulta.

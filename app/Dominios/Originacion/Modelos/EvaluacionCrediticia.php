@@ -13,7 +13,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
- * Evaluación crediticia inmutable. decision_sugerida es SIEMPRE una sugerencia.
+ * Evaluación crediticia inmutable. decision_sugerida (la más severa entre el pre-scoring propio y el
+ * motor de políticas de Riesgos) es SIEMPRE una sugerencia.
  *
  * @property int $id
  * @property string $uuid
@@ -35,7 +36,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property bool $cumple_capacidad
  * @property int $puntaje_total
  * @property int $puntaje_minimo_sugerir_aprobar
+ * @property DecisionSugerida $decision_reglas
  * @property DecisionSugerida $decision_sugerida
+ * @property int $evaluacion_riesgo_id
+ * @property int $politica_riesgo_id
+ * @property string $politica_riesgo_clave
+ * @property int $politica_riesgo_version
+ * @property DecisionSugerida $resultado_riesgo
+ * @property list<array{clave: string, variable: string, operador: string, umbral: string, observado: string|null, resultado: string, explicacion: string}> $motivos_riesgo
+ * @property int|null $score_buro
  * @property int|null $consulta_buro_id
  * @property CarbonImmutable $evaluado_en
  */
@@ -66,7 +75,15 @@ class EvaluacionCrediticia extends Model
             'cumple_capacidad' => 'boolean',
             'puntaje_total' => 'integer',
             'puntaje_minimo_sugerir_aprobar' => 'integer',
+            'decision_reglas' => DecisionSugerida::class,
             'decision_sugerida' => DecisionSugerida::class,
+            'resultado_riesgo' => DecisionSugerida::class,
+            'motivos_riesgo' => 'array',
+            'evaluacion_riesgo_id' => 'integer',
+            'politica_riesgo_id' => 'integer',
+            'politica_riesgo_version' => 'integer',
+            'score_buro' => 'integer',
+            'consulta_buro_id' => 'integer',
             'evaluado_en' => 'datetime',
         ];
     }

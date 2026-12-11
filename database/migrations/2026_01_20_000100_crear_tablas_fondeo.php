@@ -282,10 +282,23 @@ return new class extends Migration
         DB::statement('ALTER TABLE asignaciones_cartera_fondeo ADD CONSTRAINT asignaciones_fondeo_monto_chk CHECK (monto_asignado > 0)');
         // Un crédito está asignado a lo más a UNA fuente a la vez.
         DB::statement("CREATE UNIQUE INDEX asignaciones_fondeo_credito_activa ON asignaciones_cartera_fondeo (empresa_id, credito_id) WHERE estado = 'activa'");
+
+        // FK hacia atrás (patrón acordado): Originación (2026_01_08) y Créditos (2026_01_09) guardan la fuente
+        // de fondeo antes de que exista esta tabla; la restricción la agrega el dominio referenciado.
+        // Compuesta por empresa: una fuente de otra empresa nunca puede asignarse.
+        DB::statement('ALTER TABLE solicitudes_credito ADD CONSTRAINT solicitudes_credito_fuente_fondeo_fk
+            FOREIGN KEY (empresa_id, fuente_fondeo_id) REFERENCES fuentes_fondeo (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE condiciones_aprobadas ADD CONSTRAINT condiciones_aprobadas_fuente_fondeo_fk
+            FOREIGN KEY (empresa_id, fuente_fondeo_id) REFERENCES fuentes_fondeo (empresa_id, id) ON DELETE RESTRICT');
+        DB::statement('ALTER TABLE creditos ADD CONSTRAINT creditos_fuente_fondeo_fk
+            FOREIGN KEY (empresa_id, fuente_fondeo_id) REFERENCES fuentes_fondeo (empresa_id, id) ON DELETE RESTRICT');
     }
 
     public function down(): void
     {
+        DB::statement('ALTER TABLE IF EXISTS solicitudes_credito DROP CONSTRAINT IF EXISTS solicitudes_credito_fuente_fondeo_fk');
+        DB::statement('ALTER TABLE IF EXISTS condiciones_aprobadas DROP CONSTRAINT IF EXISTS condiciones_aprobadas_fuente_fondeo_fk');
+        DB::statement('ALTER TABLE IF EXISTS creditos DROP CONSTRAINT IF EXISTS creditos_fuente_fondeo_fk');
         Schema::dropIfExists('asignaciones_cartera_fondeo');
         Schema::dropIfExists('devengos_interes_pasivo');
         Schema::dropIfExists('pagos_pasivo');

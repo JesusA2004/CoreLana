@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dominios\Creditos\Datos;
 
 use App\Dominios\Creditos\Excepciones\ErrorCredito;
+use App\Dominios\Creditos\Servicios\FechaNegocio;
 use App\Dominios\MotorFinanciero\Enums\Frecuencia;
 use App\Models\User;
 use App\Nucleo\Dinero\Decimal;
@@ -64,8 +65,10 @@ final readonly class DatosNuevaVersionCondiciones
         if ($f instanceof CarbonImmutable) {
             return $f->startOfDay();
         }
-        $r = CarbonImmutable::createFromFormat('!Y-m-d', $f);
-
-        return $r !== false ? $r : throw new ErrorCredito('fecha_invalida', 'Fecha inválida (use AAAA-MM-DD).');
+        try {
+            return FechaNegocio::de($f);
+        } catch (\Throwable) {
+            throw new ErrorCredito('fecha_invalida', 'Fecha inválida (use AAAA-MM-DD).');
+        }
     }
 }

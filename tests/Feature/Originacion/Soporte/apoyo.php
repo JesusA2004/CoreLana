@@ -25,6 +25,8 @@ use App\Dominios\Personas\Modelos\Cliente;
 use App\Dominios\Productos\Acciones\ActualizarVersionBorrador;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
 use App\Dominios\Productos\Modelos\VersionProducto;
+use App\Dominios\Riesgos\Modelos\PoliticaRiesgo;
+use App\Dominios\Riesgos\Servicios\ServicioPoliticasRiesgo;
 use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
 use App\Models\User;
 use App\Nucleo\Documentos\GeneradorPdf;
@@ -35,6 +37,7 @@ use App\Nucleo\Tenancy\ContextoEmpresa;
 use Brick\Math\BigDecimal;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\Sanctum;
@@ -127,8 +130,25 @@ function prepararOriginacion(TestCase $prueba, array $denegados = []): array
 
     $prueba->withoutMiddleware(EstablecerContextoEmpresa::class);
     Sanctum::actingAs($usuario);
+    politicaRiesgoOriginacion($usuario);
 
     return compact('empresa', 'sucursal', 'usuario', 'autorizador', 'pdf', 'exposicion');
+}
+
+/**
+ * Política de riesgo general publicada (EvaluarSolicitud falla cerrado sin política). Regla siempre
+ * disponible (variable propia de Riesgos): persona fuera de listas de control ⇒ aprobar.
+ */
+function politicaRiesgoOriginacion(User $usuario): PoliticaRiesgo
+{
+    // RefreshDatabase envuelve la prueba en una transacción: ese es el nivel "exterior" (ADR 0006).
+    config()->set('riesgos.buro.nivel_transaccion_base', DB::transactionLevel());
+    $servicio = app(ServicioPoliticasRiesgo::class);
+    $politica = $servicio->crear(['clave' => 'general-originacion', 'nombre' => 'Política general', 'reglas' => [
+        ['clave' => 'lista', 'variable' => 'en_lista_control', 'operador' => '=', 'valor' => '0', 'resultado_incumplimiento' => 'rechazar', 'explicacion' => 'Persona en lista de control.'],
+    ]], $usuario->id);
+
+    return $servicio->publicar($politica, $usuario->id);
 }
 
 /** Usuario interno con asignación activa (nivel empresa) en la empresa. */

@@ -47,5 +47,7 @@ Sin `sucursal_uuid`, el listado exige permiso a nivel empresa. Coordenadas y mon
 
 ## 4. Pendientes
 
-- FK `solicitudes_credito.grupo_id`/`condiciones_aprobadas.grupo_id → grupos_solidarios` (Originación) y créditos de ciclo → `creditos`.
+- Créditos de ciclo (`ciclos_grupo.credito_grupal_id`, `participaciones_ciclo.credito_id`) → `creditos`.
+- Hecho: esta migración agrega las FK compuestas `solicitudes_credito`/`condiciones_aprobadas`/`creditos.grupo_id → grupos_solidarios`
+  (patrón de FK hacia atrás); Originación acepta y expone `grupo_uuid`.
 - Coordinador como rol comercial de Personas (hoy usuario/colaborador).

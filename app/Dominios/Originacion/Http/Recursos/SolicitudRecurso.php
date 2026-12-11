@@ -14,8 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
 /**
- * Solicitud de crédito. Usuarios por uuid; fuente_fondeo_id, grupo_id y ruta_id son ids
- * reservados (sus catálogos aún no existen) y se exponen tal cual hasta entonces.
+ * Solicitud de crédito. Solo uuid públicos (usuarios, fuente de fondeo, grupo, ruta): nunca ids internos.
  *
  * @mixin SolicitudCredito
  */
@@ -46,9 +45,9 @@ final class SolicitudRecurso extends JsonResource
             'promotor' => Presentador::uuidUsuario($this->promotor_usuario_id),
             'coordinador' => Presentador::uuidUsuario($this->coordinador_usuario_id),
             'origen_credito' => $this->origen_credito,
-            'fuente_fondeo_id' => $this->fuente_fondeo_id,
-            'grupo_id' => $this->grupo_id,
-            'ruta_id' => $this->ruta_id,
+            'fuente_fondeo_uuid' => Presentador::uuidDe('fuentes_fondeo', $this->fuente_fondeo_id),
+            'grupo_uuid' => Presentador::uuidDe('grupos_solidarios', $this->grupo_id),
+            'ruta_uuid' => Presentador::uuidDe('rutas', $this->ruta_id),
             'medio_divulgacion' => $this->medio_divulgacion,
             'monto_solicitado' => (string) $this->monto_solicitado,
             'plazo' => $this->plazo,

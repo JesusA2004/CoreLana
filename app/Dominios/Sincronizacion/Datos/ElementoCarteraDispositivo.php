@@ -48,6 +48,8 @@ final readonly class ElementoCarteraDispositivo
         public ?float $longitud = null,
         public ?string $referenciaDomicilio = null,
         public ?string $grupoUuid = null,
+        /** @var array<string, string> categoría de concepto => saldo (cadena decimal), dato de corte */
+        public array $saldosPorConcepto = [],
     ) {
         if (mb_strlen($nombreCorto) > 60) {
             throw new InvalidArgumentException('nombreCorto debe ser corto (nombre + inicial).');
@@ -104,6 +106,7 @@ final readonly class ElementoCarteraDispositivo
             'latitud' => $this->latitud,
             'longitud' => $this->longitud,
             'referencia_domicilio' => $this->referenciaDomicilio,
+            'saldos_por_concepto' => $this->saldosPorConcepto,
             'dato_corte_en' => $this->datoCorteEn,
         ];
     }

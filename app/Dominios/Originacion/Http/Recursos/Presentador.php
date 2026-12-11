@@ -15,10 +15,11 @@ use App\Dominios\Originacion\Modelos\VisitaInvestigacion;
 use App\Models\User;
 use App\Nucleo\Rendimiento\PrecargaUuids;
 use Brick\Math\BigDecimal;
+use Illuminate\Support\Facades\DB;
 
 /**
- * Representación pública de los sub-recursos de la solicitud: uuid (nunca id interno, salvo
- * los ids reservados de catálogos futuros documentados), decimales como cadena, fechas ISO-8601.
+ * Representación pública de los sub-recursos de la solicitud: uuid (nunca id interno), decimales
+ * como cadena, fechas ISO-8601.
  */
 final class Presentador
 {
@@ -58,8 +59,10 @@ final class Presentador
             'cumple_capacidad' => $e->cumple_capacidad,
             'puntaje_total' => $e->puntaje_total,
             'puntaje_minimo_sugerir_aprobar' => $e->puntaje_minimo_sugerir_aprobar,
+            'decision_reglas' => $e->decision_reglas->value,
             'decision_sugerida' => $e->decision_sugerida->value,
-            'consulta_buro' => null,
+            'riesgo' => self::riesgo($e),
+            'consulta_buro' => self::uuidDe('consultas_buro', $e->consulta_buro_id),
             'evaluado_en' => $e->evaluado_en->toIso8601String(),
             'reglas' => $e->relationLoaded('resultadosReglas') ? $e->resultadosReglas->map(fn (ResultadoReglaEvaluacion $r) => [
                 'clave' => $r->clave,
@@ -70,6 +73,55 @@ final class Presentador
                 'decision_sugerida' => $r->decision_sugerida,
             ])->values()->all() : null,
         ];
+    }
+
+    /**
+     * Resumen para dictamen y comité: sugerencia combinada, pre-scoring y resultado de Riesgos.
+     *
+     * @return array<string, mixed>
+     */
+    public static function resumenEvaluacion(EvaluacionCrediticia $e): array
+    {
+        return [
+            'uuid' => $e->uuid,
+            'numero' => $e->numero,
+            'cumple_capacidad' => $e->cumple_capacidad,
+            'decision_reglas' => $e->decision_reglas->value,
+            'decision_sugerida' => $e->decision_sugerida->value,
+            'riesgo' => self::riesgo($e),
+            'evaluado_en' => $e->evaluado_en->toIso8601String(),
+        ];
+    }
+
+    /**
+     * Resultado del motor de políticas de Riesgos guardado en la evaluación (lo ven dictamen y comité).
+     *
+     * @return array<string, mixed>
+     */
+    public static function riesgo(EvaluacionCrediticia $e): array
+    {
+        return [
+            'evaluacion_riesgo' => self::uuidDe('evaluaciones_riesgo', $e->evaluacion_riesgo_id),
+            'politica' => [
+                'uuid' => self::uuidDe('politicas_riesgo', $e->politica_riesgo_id),
+                'clave' => $e->politica_riesgo_clave,
+                'version' => $e->politica_riesgo_version,
+            ],
+            'resultado' => $e->resultado_riesgo->value,
+            'motivos' => $e->motivos_riesgo,
+            'score_buro' => $e->score_buro,
+            'consulta_buro' => self::uuidDe('consultas_buro', $e->consulta_buro_id),
+        ];
+    }
+
+    /** uuid público de una fila de otra tabla de la empresa (FK compuesta garantiza la empresa). */
+    public static function uuidDe(string $tabla, ?int $id): ?string
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        return PrecargaUuids::uuid($tabla, $id, fn () => DB::table($tabla)->where('id', $id)->value('uuid'));
     }
 
     /**
@@ -124,6 +176,8 @@ final class Presentador
             'condiciones_propuestas' => $d->condiciones_propuestas,
             'justificacion' => $d->justificacion,
             'dictaminado_en' => $d->dictaminado_en->toIso8601String(),
+            // Evaluación sobre la que se dictaminó (con el resultado de Riesgos).
+            'evaluacion' => ($ev = EvaluacionCrediticia::query()->find($d->evaluacion_crediticia_id)) === null ? null : self::resumenEvaluacion($ev),
         ];
     }
 

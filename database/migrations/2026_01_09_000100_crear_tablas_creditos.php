@@ -17,8 +17,9 @@ use Illuminate\Support\Facades\Schema;
  *  - Estado dentro del catálogo y coherente con sus fechas (CHECK).
  *  - historial_estado_credito inmutable (corelana_prohibir_modificacion).
  *
- * Sin FK (sus tablas se crean en migraciones posteriores): ruta_id (rutas, 2026_01_13),
- * fuente_fondeo_id (fuentes_fondeo, 2026_01_20), grupo_id (grupos_solidarios, 2026_01_20). Se validan en la aplicación.
+ * FK hacia atrás (sus tablas se crean en migraciones posteriores; la restricción compuesta por empresa la
+ * agrega el dominio referenciado con ALTER TABLE creditos): ruta_id (Rutas 2026_01_13_000100),
+ * fuente_fondeo_id (Fondeo 2026_01_20_000100), grupo_id (Grupos 2026_01_20_000200).
  */
 return new class extends Migration
 {

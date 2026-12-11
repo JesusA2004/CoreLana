@@ -1,5 +1,7 @@
 <?php
 
+use App\Dominios\Fondeo\Modelos\FuenteFondeo;
+use App\Dominios\Grupos\Modelos\GrupoSolidario;
 use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Originacion\Acciones\EnviarARevision;
@@ -13,6 +15,7 @@ use App\Dominios\Personas\Acciones\GestionarBloqueos;
 use App\Dominios\Personas\Enums\TipoBloqueo;
 use App\Dominios\Personas\Modelos\Cliente;
 use App\Dominios\Personas\Modelos\Persona;
+use App\Dominios\Rutas\Modelos\Ruta;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Laravel\Sanctum\Sanctum;
 
@@ -28,14 +31,17 @@ it('captura por API con los campos de paridad Lendus y los expone (uuid, decimal
     $c = $this->ctx;
     $promotor = usuarioOriginacion($c['empresa']);
     $coordinador = usuarioOriginacion($c['empresa']);
+    $fuente = FuenteFondeo::factory()->capitalPropio()->create();
+    $grupo = GrupoSolidario::factory()->create(['sucursal_id' => $c['sucursal']->id]);
+    $ruta = Ruta::factory()->enSucursal($c['sucursal'])->create();
 
     $r = $this->postJson('/api/v1/originacion/solicitudes', payloadSolicitud($this->cliente, $this->producto, $c['sucursal'], [
         'promotor' => $promotor->uuid,
         'coordinador' => $coordinador->uuid,
         'origen_credito' => 'refinanciamiento',
-        'fuente_fondeo_id' => 7,
-        'grupo_id' => 3,
-        'ruta_id' => 11,
+        'fuente_fondeo_uuid' => $fuente->uuid,
+        'grupo_uuid' => $grupo->uuid,
+        'ruta_uuid' => $ruta->uuid,
         'medio_divulgacion' => 'volanteo',
         'subestatus' => 'espera-docs',
         'etiquetas' => ['vip', 'feria-2026'],
@@ -48,9 +54,9 @@ it('captura por API con los campos de paridad Lendus y los expone (uuid, decimal
         ->assertJsonPath('coordinador', $coordinador->uuid)
         ->assertJsonPath('capturado_por', $c['usuario']->uuid)
         ->assertJsonPath('origen_credito', 'refinanciamiento')
-        ->assertJsonPath('fuente_fondeo_id', 7)
-        ->assertJsonPath('grupo_id', 3)
-        ->assertJsonPath('ruta_id', 11)
+        ->assertJsonPath('fuente_fondeo_uuid', $fuente->uuid)
+        ->assertJsonPath('grupo_uuid', $grupo->uuid)
+        ->assertJsonPath('ruta_uuid', $ruta->uuid)
         ->assertJsonPath('subestatus', 'espera-docs')
         ->assertJsonPath('etiquetas', ['feria-2026', 'vip'])
         ->assertJsonPath('producto.uuid', $this->producto->uuid)

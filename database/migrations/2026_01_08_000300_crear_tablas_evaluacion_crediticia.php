@@ -16,7 +16,12 @@ use Illuminate\Support\Facades\Schema;
  *    versión de cada regla y los parámetros usados.
  *  - estudios_socioeconomicos: datos declarados (1:1 con la solicitud).
  *  - visitas_investigacion: geography(Point,4326) + distancia PostGIS al domicilio declarado.
- *  - consulta_buro_id: enlace futuro a consultas_buro (dominio Riesgos). Sin FK ni datos simulados.
+ *  - Integración con Riesgos (docs/riesgos.md): cada evaluación guarda el resultado del motor de políticas
+ *    de riesgo (EvaluacionRiesgoCredito): evaluacion_riesgo_id, política aplicada (id, clave, versión),
+ *    resultado_riesgo, motivos_riesgo (explicados), score_buro y consulta_buro_id usada. decision_reglas es
+ *    el pre-scoring propio; decision_sugerida = la más severa de ambas (sigue siendo SOLO sugerencia).
+ *    Las FK compuestas hacia consultas_buro / politicas_riesgo / evaluaciones_riesgo (2026_01_15, posteriores)
+ *    las agregan las migraciones de Riesgos con ALTER TABLE evaluaciones_crediticias (patrón de FK hacia atrás).
  */
 return new class extends Migration
 {
@@ -144,8 +149,17 @@ return new class extends Migration
             $table->boolean('cumple_capacidad');
             $table->integer('puntaje_total');
             $table->integer('puntaje_minimo_sugerir_aprobar');
-            $table->string('decision_sugerida', 20)->comment('Sugerencia (aprobar/revisar/rechazar); SIEMPRE sujeta a revisión humana');
-            $table->unsignedBigInteger('consulta_buro_id')->nullable()->comment('Futuro: consultas_buro (Riesgos). Sin FK hasta que exista');
+            $table->string('decision_reglas', 20)->comment('Sugerencia del pre-scoring propio (reglas_evaluacion + capacidad de pago)');
+            $table->string('decision_sugerida', 20)->comment('La más severa entre decision_reglas y resultado_riesgo; SIEMPRE sujeta a revisión humana');
+            // Resultado del motor de políticas de Riesgos (instantánea inmutable para dictamen y comité).
+            $table->unsignedBigInteger('evaluacion_riesgo_id')->comment('FK compuesta → evaluaciones_riesgo (la agrega 2026_01_15_000200)');
+            $table->unsignedBigInteger('politica_riesgo_id')->comment('FK compuesta → politicas_riesgo (la agrega 2026_01_15_000200)');
+            $table->string('politica_riesgo_clave', 60);
+            $table->unsignedInteger('politica_riesgo_version');
+            $table->string('resultado_riesgo', 10)->comment('aprobar | revisar | rechazar (motor de políticas de riesgo)');
+            $table->jsonb('motivos_riesgo')->default('[]')->comment('Reglas incumplidas: clave, variable, operador, umbral, observado, resultado, explicacion (sin PII)');
+            $table->smallInteger('score_buro')->nullable()->comment('Score de la consulta usada (NULL = sin consulta válida o sin hit)');
+            $table->unsignedBigInteger('consulta_buro_id')->nullable()->comment('Consulta de buró usada por el motor; FK compuesta → consultas_buro (la agrega 2026_01_15_000100)');
             $table->timestampTz('evaluado_en');
 
             $table->unique(['empresa_id', 'solicitud_credito_id', 'numero']);
@@ -153,6 +167,14 @@ return new class extends Migration
             $table->foreign(['solicitud_credito_id', 'empresa_id'])->references(['id', 'empresa_id'])->on('solicitudes_credito')->restrictOnDelete();
         });
         DB::statement("ALTER TABLE evaluaciones_crediticias ADD CONSTRAINT evaluaciones_crediticias_chk CHECK (decision_sugerida IN ('aprobar','revisar','rechazar') AND cuota_periodica >= 0 AND capacidad_pago_mensual >= 0)");
+        DB::statement("ALTER TABLE evaluaciones_crediticias ADD CONSTRAINT evaluaciones_crediticias_riesgo_chk CHECK (
+            decision_reglas IN ('aprobar','revisar','rechazar') AND resultado_riesgo IN ('aprobar','revisar','rechazar')
+            AND jsonb_typeof(motivos_riesgo) = 'array'
+            AND (resultado_riesgo = 'aprobar') = (jsonb_array_length(motivos_riesgo) = 0)
+            AND decision_sugerida = CASE WHEN 'rechazar' IN (decision_reglas, resultado_riesgo) THEN 'rechazar'
+                                         WHEN 'revisar' IN (decision_reglas, resultado_riesgo) THEN 'revisar' ELSE 'aprobar' END)");
+        DB::statement('CREATE INDEX evaluaciones_crediticias_riesgo_idx ON evaluaciones_crediticias (empresa_id, evaluacion_riesgo_id)');
+        DB::statement('CREATE INDEX evaluaciones_crediticias_consulta_idx ON evaluaciones_crediticias (empresa_id, consulta_buro_id) WHERE consulta_buro_id IS NOT NULL');
 
         Schema::create('resultados_reglas_evaluacion', function (Blueprint $table) {
             $table->id();

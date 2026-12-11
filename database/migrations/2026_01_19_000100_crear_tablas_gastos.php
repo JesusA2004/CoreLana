@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\Schema;
  *  - proveedores_gasto: RFC cifrado + hash HMAC (sal por empresa) + máscara.
  *  - gastos: solicitud de gasto con máquina de estados reforzada por trigger, CHECK total = subtotal + iva,
  *    parte empleado/empresa, referencia al movimiento de caja o a la cuenta bancaria.
+ *  - gastos.corte_id: corte en que se reporta el gasto aplicado (pagado/comprobado/reversado); el
+ *    trigger solo permite asignarlo una vez (NULL → valor) sin otros cambios (ADR 0005).
  *  - autorizaciones_gasto, historial_estados_gasto, comprobantes_gasto: INMUTABLES.
  *  - plantillas_gasto_recurrente: generación de borradores idempotente por (plantilla, periodo)
  *    garantizada por índice único parcial en gastos.
@@ -181,6 +183,7 @@ return new class extends Migration
             $table->char('moneda', 3)->default('MXN');
             $table->date('fecha_gasto')->comment('Fecha de negocio (zona de la empresa)');
             $table->timestampTz('registrado_en');
+            $table->unsignedBigInteger('corte_id')->nullable()->comment('Corte en que se reporta el gasto aplicado (Reportes lo asigna al cerrar, ADR 0005; solo NULL → valor)');
             $table->string('medio_pago', 20);
             $table->unsignedBigInteger('cuenta_bancaria_id')->nullable();
             $table->string('referencia_pago', 100)->nullable()->comment('Referencia bancaria / número de cheque / últimos 4 de la tarjeta');
@@ -218,6 +221,8 @@ return new class extends Migration
             $table->index(['empresa_id', 'atribuido_usuario_id', 'fecha_gasto']);
             $table->index(['empresa_id', 'atribuido_ruta_id', 'fecha_gasto']);
             $table->index(['empresa_id', 'caja_id']);
+            $table->index(['empresa_id', 'corte_id']);
+            $table->foreign(['empresa_id', 'corte_id'])->references(['empresa_id', 'id'])->on('cortes')->restrictOnDelete();
             $table->foreign(['empresa_id', 'atribuido_ruta_id'])->references(['empresa_id', 'id'])->on('rutas')->restrictOnDelete();
             $table->foreign(['empresa_id', 'zona_id'])->references(['empresa_id', 'id'])->on('zonas')->restrictOnDelete();
             $table->foreign(['empresa_id', 'region_id'])->references(['empresa_id', 'id'])->on('regiones')->restrictOnDelete();
@@ -264,6 +269,17 @@ return new class extends Migration
                         RAISE EXCEPTION 'gastos: solo se elimina un gasto en borrador (estado %)', OLD.estado;
                     END IF;
                     RETURN OLD;
+                END IF;
+
+                -- Asignación de corte (ADR 0005): solo NULL → valor, solo en gastos aplicados y sin ningún
+                -- otro cambio en la misma sentencia. Un corte asignado ya no cambia.
+                IF NEW.corte_id IS DISTINCT FROM OLD.corte_id THEN
+                    IF OLD.corte_id IS NOT NULL OR NEW.corte_id IS NULL
+                       OR OLD.estado NOT IN ('pagado','comprobado','reversado')
+                       OR (to_jsonb(NEW) - 'corte_id') <> (to_jsonb(OLD) - 'corte_id') THEN
+                        RAISE EXCEPTION 'gastos: corte_id solo se asigna una vez (NULL -> valor) a un gasto aplicado y sin otros cambios';
+                    END IF;
+                    RETURN NEW;
                 END IF;
 
                 IF NEW.empresa_id <> OLD.empresa_id OR NEW.folio <> OLD.folio OR NEW.uuid <> OLD.uuid

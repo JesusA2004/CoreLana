@@ -29,8 +29,8 @@ return new class extends Migration
             $table->string('origen_credito', 20);
             $table->foreignId('promotor_usuario_id')->constrained('users')->restrictOnDelete();
             $table->foreignId('coordinador_usuario_id')->nullable()->constrained('users')->restrictOnDelete();
-            $table->unsignedBigInteger('fuente_fondeo_id')->nullable()->comment('FK a fuentes_fondeo cuando exista la tabla');
-            $table->unsignedBigInteger('grupo_id')->nullable()->comment('FK a grupos cuando exista la tabla');
+            $table->unsignedBigInteger('fuente_fondeo_id')->nullable()->comment('FK compuesta → fuentes_fondeo; la agrega 2026_01_20_000100 (Fondeo)');
+            $table->unsignedBigInteger('grupo_id')->nullable()->comment('FK compuesta → grupos_solidarios; la agrega 2026_01_20_000200 (Grupos)');
             $table->decimal('monto', 24, 2);
             $table->decimal('principal', 24, 2)->comment('Monto + cargos financiados');
             $table->decimal('desembolso_neto', 24, 2)->comment('Monto − cargos descontados');

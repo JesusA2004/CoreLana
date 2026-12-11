@@ -33,6 +33,23 @@ return new class extends Migration
             $$;
         SQL);
 
+        // Variante para tablas de movimientos inmutables que reciben corte_id (ADR 0005, docs/cortes.md §3):
+        // el UPDATE solo se permite cuando la ÚNICA columna que cambia es corte_id y pasa de NULL a un
+        // valor (asignación al cerrar el corte). Cualquier otro UPDATE y todo DELETE se rechazan.
+        DB::unprepared(<<<'SQL'
+            CREATE OR REPLACE FUNCTION corelana_prohibir_modificacion_salvo_corte() RETURNS trigger
+            LANGUAGE plpgsql AS $$
+            BEGIN
+                IF TG_OP = 'UPDATE' AND OLD.corte_id IS NULL AND NEW.corte_id IS NOT NULL
+                   AND (to_jsonb(NEW) - 'corte_id') = (to_jsonb(OLD) - 'corte_id') THEN
+                    RETURN NEW;
+                END IF;
+                RAISE EXCEPTION 'Registro inmutable en %: solo se permite asignar corte_id una vez', TG_TABLE_NAME
+                    USING ERRCODE = 'integrity_constraint_violation';
+            END;
+            $$;
+        SQL);
+
         Schema::create('corporativos', function (Blueprint $table) {
             $table->id();
             $table->uuid('uuid')->unique();
@@ -167,6 +184,7 @@ return new class extends Migration
         Schema::dropIfExists('claves_idempotencia');
         Schema::dropIfExists('empresas');
         Schema::dropIfExists('corporativos');
+        DB::statement('DROP FUNCTION IF EXISTS corelana_prohibir_modificacion_salvo_corte()');
         DB::statement('DROP FUNCTION IF EXISTS corelana_prohibir_modificacion()');
     }
 };
