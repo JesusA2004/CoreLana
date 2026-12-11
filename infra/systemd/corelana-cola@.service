@@ -1,0 +1,34 @@
+# CoreLana — trabajador de cola SIN Horizon (plantilla). Una instancia por grupo de colas:
+#   systemctl enable --now corelana-cola@financiero corelana-cola@eventos ...
+# Parámetros en /etc/corelana/colas/<instancia>.env (ejemplos en infra/systemd/colas/).
+# Varios procesos de la misma cola: crear instancias financiero-1, financiero-2 con un
+# symlink del .env, o usar Horizon (preferido).
+[Unit]
+Description=CoreLana cola %i
+After=network-online.target
+Wants=network-online.target
+PartOf=corelana-colas.target
+
+[Service]
+Type=simple
+User=corelana
+Group=corelana
+WorkingDirectory=/srv/corelana/current
+EnvironmentFile=-/etc/corelana/entorno
+EnvironmentFile=/etc/corelana/colas/%i.env
+ExecStart=/bin/sh -c 'exec /usr/bin/php /srv/corelana/current/artisan queue:work ${COLA_CONEXION} --queue=${COLA_NOMBRES} ${COLA_OPCIONES}'
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+KillMode=mixed
+# Se sobrescribe por instancia con un drop-in si el timeout de la cola es mayor:
+#   systemctl edit corelana-cola@reportes  ->  [Service] TimeoutStopSec=1830
+TimeoutStopSec=150
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ReadWritePaths=/srv/corelana/shared/storage /tmp
+SyslogIdentifier=corelana-cola-%i
+
+[Install]
+WantedBy=corelana-colas.target

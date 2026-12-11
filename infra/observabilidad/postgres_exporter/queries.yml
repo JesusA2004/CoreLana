@@ -1,0 +1,226 @@
+# CoreLana — consultas personalizadas para prometheus-community/postgres_exporter.
+#
+# Uso: PG_EXPORTER_EXTEND_QUERY_PATH=/etc/postgres_exporter/queries.yml
+#   (bandera --extend.query-path). AVISO: esta función está marcada como obsoleta
+#   en postgres_exporter; se mantiene funcional, pero la alternativa a mediano plazo
+#   es burningalchemist/sql_exporter (colectores SQL declarativos), que permite
+#   además ejecutar consultas por base de datos con intervalos propios.
+#
+# Nombre de métrica resultante: <clave>_<columna>, p. ej. corelana_outbox_pendientes.
+# Usuario del exportador: rol con pg_monitor (nunca superusuario) y SELECT en
+# eventos_outbox, failed_jobs y bitacoras_auditoria_default. Con statement_timeout
+# corto (ALTER ROLE monitoreo SET statement_timeout = '5s').
+# Conectar DIRECTO a PostgreSQL (no a través de PgBouncer).
+
+corelana_replicacion_primario:
+  query: |
+    SELECT coalesce(application_name, 'sin_nombre') AS replica,
+           coalesce(host(client_addr), 'local') AS origen,
+           state AS estado,
+           coalesce(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn), 0)::float8 AS retraso_bytes,
+           coalesce(extract(epoch FROM replay_lag), 0)::float8 AS retraso_segundos
+      FROM pg_stat_replication
+  master: true
+  metrics:
+    - replica:
+        usage: "LABEL"
+        description: "application_name de la réplica"
+    - origen:
+        usage: "LABEL"
+        description: "Dirección de la réplica"
+    - estado:
+        usage: "LABEL"
+        description: "Estado de la conexión de replicación"
+    - retraso_bytes:
+        usage: "GAUGE"
+        description: "Bytes de WAL pendientes de aplicar en la réplica"
+    - retraso_segundos:
+        usage: "GAUGE"
+        description: "replay_lag reportado por el primario"
+
+corelana_replicacion_replica:
+  # En el primario devuelve es_replica=0 y retraso 0. En una réplica sin tráfico
+  # el retraso se fuerza a 0 si ya aplicó todo lo recibido.
+  query: |
+    SELECT CASE WHEN pg_is_in_recovery() THEN 1 ELSE 0 END::float8 AS es_replica,
+           CASE
+             WHEN NOT pg_is_in_recovery() THEN 0
+             WHEN pg_last_wal_receive_lsn() = pg_last_wal_replay_lsn() THEN 0
+             ELSE coalesce(extract(epoch FROM now() - pg_last_xact_replay_timestamp()), 0)
+           END::float8 AS retraso_segundos
+  master: true
+  metrics:
+    - es_replica:
+        usage: "GAUGE"
+        description: "1 si la instancia está en recuperación (réplica)"
+    - retraso_segundos:
+        usage: "GAUGE"
+        description: "Segundos desde la última transacción aplicada (réplica)"
+
+corelana_outbox:
+  query: |
+    SELECT count(*)::float8 AS pendientes,
+           coalesce(extract(epoch FROM now() - min(ocurrido_en)), 0)::float8 AS antiguedad_segundos,
+           count(*) FILTER (WHERE intentos >= 5)::float8 AS con_reintentos
+      FROM eventos_outbox
+     WHERE publicado_en IS NULL
+  master: true
+  metrics:
+    - pendientes:
+        usage: "GAUGE"
+        description: "Eventos del outbox sin publicar"
+    - antiguedad_segundos:
+        usage: "GAUGE"
+        description: "Antigüedad del evento pendiente más viejo"
+    - con_reintentos:
+        usage: "GAUGE"
+        description: "Eventos pendientes con 5 o más intentos fallidos"
+
+corelana_trabajos_fallidos:
+  query: |
+    SELECT queue AS cola,
+           count(*)::float8 AS ultima_hora
+      FROM failed_jobs
+     WHERE failed_at > now() - interval '1 hour'
+     GROUP BY queue
+  master: true
+  metrics:
+    - cola:
+        usage: "LABEL"
+        description: "Cola del trabajo fallido"
+    - ultima_hora:
+        usage: "GAUGE"
+        description: "Trabajos fallidos en la última hora"
+
+corelana_transacciones:
+  query: |
+    SELECT coalesce(state, 'desconocido') AS estado,
+           count(*)::float8 AS conexiones,
+           coalesce(max(extract(epoch FROM now() - xact_start)), 0)::float8 AS max_segundos
+      FROM pg_stat_activity
+     WHERE backend_type = 'client backend'
+       AND pid <> pg_backend_pid()
+     GROUP BY coalesce(state, 'desconocido')
+  master: true
+  metrics:
+    - estado:
+        usage: "LABEL"
+        description: "active, idle, idle in transaction, ..."
+    - conexiones:
+        usage: "GAUGE"
+        description: "Conexiones de cliente por estado"
+    - max_segundos:
+        usage: "GAUGE"
+        description: "Duración de la transacción abierta más larga por estado"
+
+corelana_bloqueos_esperando:
+  query: |
+    SELECT count(*)::float8 AS sesiones
+      FROM pg_stat_activity
+     WHERE wait_event_type = 'Lock'
+  master: true
+  metrics:
+    - sesiones:
+        usage: "GAUGE"
+        description: "Sesiones esperando un bloqueo"
+
+corelana_xid:
+  query: |
+    SELECT datname AS base,
+           age(datfrozenxid)::float8 AS edad
+      FROM pg_database
+     WHERE datallowconn
+  master: true
+  metrics:
+    - base:
+        usage: "LABEL"
+        description: "Base de datos"
+    - edad:
+        usage: "GAUGE"
+        description: "Edad de datfrozenxid (wraparound en ~2.1e9)"
+
+corelana_tablas:
+  # Top 25 tablas por tamaño: estimación de bloat por tuplas muertas y
+  # frescura de autovacuum. Para bloat exacto usar pgstattuple_approx a mano.
+  query: |
+    SELECT relname AS tabla,
+           pg_total_relation_size(relid)::float8 AS tamano_bytes,
+           n_live_tup::float8 AS tuplas_vivas,
+           n_dead_tup::float8 AS tuplas_muertas,
+           CASE WHEN n_live_tup + n_dead_tup = 0 THEN 0
+                ELSE n_dead_tup::float8 / (n_live_tup + n_dead_tup) END AS proporcion_muertas,
+           coalesce(extract(epoch FROM now() - greatest(last_autovacuum, last_vacuum)), -1)::float8 AS segundos_desde_vacuum,
+           coalesce(extract(epoch FROM now() - greatest(last_autoanalyze, last_analyze)), -1)::float8 AS segundos_desde_analyze
+      FROM pg_stat_user_tables
+     ORDER BY pg_total_relation_size(relid) DESC
+     LIMIT 25
+  master: true
+  metrics:
+    - tabla:
+        usage: "LABEL"
+        description: "Tabla (o partición)"
+    - tamano_bytes:
+        usage: "GAUGE"
+        description: "Tamaño total incluyendo índices y TOAST"
+    - tuplas_vivas:
+        usage: "GAUGE"
+        description: "n_live_tup"
+    - tuplas_muertas:
+        usage: "GAUGE"
+        description: "n_dead_tup"
+    - proporcion_muertas:
+        usage: "GAUGE"
+        description: "Tuplas muertas / total (estimación de bloat)"
+    - segundos_desde_vacuum:
+        usage: "GAUGE"
+        description: "Segundos desde el último (auto)vacuum; -1 = nunca"
+    - segundos_desde_analyze:
+        usage: "GAUGE"
+        description: "Segundos desde el último (auto)analyze; -1 = nunca"
+
+corelana_particion_default:
+  # Filas en la partición DEFAULT de la bitácora (debe ser 0; ver
+  # docs/runbooks/auditoria.md). Conteo acotado para no escanear de más.
+  # Agregar aquí otras tablas particionadas (p. ej. puntos_rastreo_default).
+  query: |
+    SELECT 'bitacoras_auditoria' AS tabla,
+           (SELECT count(*) FROM (SELECT 1 FROM bitacoras_auditoria_default LIMIT 100000) s)::float8 AS filas
+  master: true
+  metrics:
+    - tabla:
+        usage: "LABEL"
+        description: "Tabla particionada"
+    - filas:
+        usage: "GAUGE"
+        description: "Filas en la partición DEFAULT (tope 100000)"
+
+corelana_consultas_lentas:
+  # Requiere CREATE EXTENSION pg_stat_statements en la base monitoreada y
+  # shared_preload_libraries = 'pg_stat_statements'. Top 10 para acotar cardinalidad.
+  query: |
+    SELECT queryid::text AS id_consulta,
+           calls::float8 AS llamadas,
+           (total_exec_time / 1000)::float8 AS tiempo_total_segundos,
+           (mean_exec_time / 1000)::float8 AS tiempo_medio_segundos,
+           rows::float8 AS filas
+      FROM pg_stat_statements
+     WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+     ORDER BY total_exec_time DESC
+     LIMIT 10
+  master: true
+  metrics:
+    - id_consulta:
+        usage: "LABEL"
+        description: "queryid de pg_stat_statements"
+    - llamadas:
+        usage: "COUNTER"
+        description: "Número de ejecuciones"
+    - tiempo_total_segundos:
+        usage: "COUNTER"
+        description: "Tiempo total de ejecución"
+    - tiempo_medio_segundos:
+        usage: "GAUGE"
+        description: "Tiempo medio por ejecución"
+    - filas:
+        usage: "COUNTER"
+        description: "Filas devueltas/afectadas"

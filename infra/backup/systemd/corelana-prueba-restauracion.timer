@@ -1,0 +1,11 @@
+# Prueba de restauración mensual en el host de pruebas de restauración (NO en producción).
+[Unit]
+Description=CoreLana prueba de restauración mensual
+
+[Timer]
+OnCalendar=*-*-01 05:00:00 UTC
+Persistent=true
+Unit=corelana-prueba-restauracion.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,4 @@
+[
+    { "usuario": "k6.gestor1@staging.invalid", "jornada_uuid": "01900000-0000-7000-8000-000000040001", "ruta_uuid": "01900000-0000-7000-8000-000000050001", "dispositivo_uuid": "01900000-0000-7000-8000-000000060001", "centro": { "lat": 19.432608, "lon": -99.133209 }, "radio_m": 3000, "version_paquete": 0 },
+    { "usuario": "k6.gestor2@staging.invalid", "jornada_uuid": "01900000-0000-7000-8000-000000040002", "ruta_uuid": "01900000-0000-7000-8000-000000050002", "dispositivo_uuid": "01900000-0000-7000-8000-000000060002", "centro": { "lat": 20.659698, "lon": -103.349609 }, "radio_m": 3000, "version_paquete": 0 }
+]

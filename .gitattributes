@@ -9,3 +9,6 @@
 CHANGELOG.md export-ignore
 README.md export-ignore
 .github/workflows/browser-tests.yml export-ignore
+*.sh text eol=lf
+infra/** text eol=lf
+k6/** text eol=lf

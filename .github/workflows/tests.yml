@@ -9,9 +9,40 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        # PostgreSQL 18 + PostGIS. Alinear con la versión de producción (docs/infraestructura.md).
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: corelana
+          POSTGRES_PASSWORD: corelana_ci
+          POSTGRES_DB: corelana_testing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U corelana -d corelana_testing"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: corelana_testing
+      DB_USERNAME: corelana
+      DB_PASSWORD: corelana_ci
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
 
     steps:
       - name: Checkout code
@@ -23,6 +54,8 @@ jobs:
         uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
         with:
           php-version: '8.4'
+          extensions: pdo_pgsql, pgsql, intl, bcmath, gmp, gd, zip, redis, pcntl, mbstring
+          ini-values: memory_limit=1G
           tools: composer:v2
           coverage: none
 
@@ -30,9 +63,47 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '22'
+          cache: npm
 
-      - name: Setup Application
-        run: composer setup
+      - name: Create PostgreSQL extensions
+        env:
+          PGPASSWORD: corelana_ci
+        run: |
+          psql -h 127.0.0.1 -U corelana -d corelana_testing -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS postgis;
+          CREATE EXTENSION IF NOT EXISTS citext;
+          CREATE EXTENSION IF NOT EXISTS pg_trgm;
+          CREATE EXTENSION IF NOT EXISTS btree_gist;
+          SELECT postgis_full_version();
+          SQL
 
-      - name: Run CI Checks
-        run: composer ci:check
+      - name: Install Composer dependencies
+        run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate --ansi
+
+      - name: Install Node dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Build assets
+        run: npm run build
+
+      - name: Pint
+        run: vendor/bin/pint --test
+
+      - name: PHPStan
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+      - name: Frontend lint and format
+        run: npm run check
+
+      - name: Frontend types
+        run: npm run types:check
+
+      - name: Tests (Pest)
+        run: |
+          php artisan config:clear --ansi
+          php artisan test

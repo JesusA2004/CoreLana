@@ -1,6 +1,12 @@
 <?php
 
+use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
 use App\Http\Middleware\HandleAppearance;
+use App\Nucleo\Observabilidad\ControladorSalud;
+use App\Nucleo\Tenancy\SinContextoEmpresa;
+use Illuminate\Support\Facades\Route;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Symfony\Component\HttpKernel\Exception\AccessDeniedHttpException;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Nucleo\Observabilidad\Correlacion;
 use Illuminate\Foundation\Application;
@@ -16,12 +22,29 @@ return Application::configure(basePath: dirname(__DIR__))
         apiPrefix: 'api',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // Readiness (/listo) fuera del grupo web: sin sesión, cookies ni CSRF.
+        then: function () {
+            Route::get('/listo', ControladorSalud::class)->name('salud.listo');
+        },
     )
     // Comandos y listeners de cada dominio: app/Dominios/<Dominio>/{Consola,Escuchas}
     ->withCommands(glob(__DIR__.'/../app/Dominios/*/Consola', GLOB_ONLYDIR) ?: [])
     ->withEvents(discover: glob(__DIR__.'/../app/Dominios/*/Escuchas', GLOB_ONLYDIR) ?: [])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(Correlacion::class);
+
+        // Proxies de confianza: solo las subredes del balanceador (TRUSTED_PROXIES="10.0.0.0/8,...").
+        $proxies = array_filter(explode(',', (string) env('TRUSTED_PROXIES', '')));
+        if ($proxies !== []) {
+            $middleware->trustProxies(at: $proxies);
+        }
+
+        // El contexto de empresa debe existir ANTES del route-model binding: los modelos
+        // multiempresa enlazados implícitamente fallan cerrado sin contexto.
+        $middleware->prependToPriorityList(
+            before: SubstituteBindings::class,
+            prepend: EstablecerContextoEmpresa::class,
+        );
 
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 
@@ -35,4 +58,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
+
+        // Falta de contexto de empresa = acceso denegado, nunca error 500.
+        $exceptions->map(SinContextoEmpresa::class, fn (SinContextoEmpresa $e) => new AccessDeniedHttpException($e->getMessage(), $e));
     })->create();

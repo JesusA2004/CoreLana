@@ -1,0 +1,7 @@
+# Agrupa todos los trabajadores de cola: systemctl restart corelana-colas.target
+[Unit]
+Description=CoreLana trabajadores de colas
+Wants=corelana-cola@financiero.service corelana-cola@eventos.service corelana-cola@operacion.service corelana-cola@documentos.service corelana-cola@reportes.service corelana-cola@segundo-plano.service
+
+[Install]
+WantedBy=multi-user.target

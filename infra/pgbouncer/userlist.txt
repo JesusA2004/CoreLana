@@ -1,0 +1,4 @@
+"corelana" "CAMBIAR_app"
+"corelana_reportes" "CAMBIAR_reportes"
+"corelana_monitor" "CAMBIAR_monitor"
+"postgres" "CAMBIAR_superusuario"

@@ -1,0 +1,487 @@
+# CoreLana — reglas de alerta. Severidad: critica (pagina 24x7) | advertencia (horario hábil).
+# Cada alerta referencia su runbook en docs/runbooks/. Umbrales iniciales: AJUSTAR con
+# la línea base de pruebas de carga (docs/pruebas-carga.md).
+groups:
+  # ---------------------------------------------------------------------------
+  - name: corelana-general
+    rules:
+      - alert: DestinoCaido
+        expr: up{job!="corelana-app"} == 0
+        for: 2m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Destino {{ $labels.job }} ({{ $labels.instance }}) sin respuesta"
+          descripcion: "Prometheus no puede leer métricas de {{ $labels.instance }} desde hace 2 minutos."
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-aplicacion
+    rules:
+      - alert: TasaErrores5xxAlta
+        expr: corelana:http_tasa_5xx:5m > 0.02
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Más del 2 % de respuestas 5xx"
+          descripcion: "Tasa 5xx = {{ $value | humanizePercentage }} (métricas de la app)."
+          runbook: docs/runbooks/caida-servidor-app.md
+
+      # Alternativa sin instrumentación de la app: métrica nativa de HAProxy.
+      - alert: TasaErrores5xxBalanceador
+        expr: |
+          sum by (proxy) (rate(haproxy_backend_http_responses_total{code="5xx"}[5m]))
+            / clamp_min(sum by (proxy) (rate(haproxy_backend_http_responses_total[5m])), 1e-9) > 0.02
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "HAProxy: más del 2 % de 5xx en backend {{ $labels.proxy }}"
+          descripcion: "Tasa 5xx = {{ $value | humanizePercentage }}."
+          runbook: docs/runbooks/caida-servidor-app.md
+
+      - alert: LatenciaP95Alta
+        expr: corelana:http_latencia_p95:5m > 1
+        for: 10m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "p95 de latencia HTTP > 1 s"
+          descripcion: "p95 = {{ $value | humanizeDuration }} durante 10 minutos."
+
+      - alert: LatenciaP99Critica
+        expr: corelana:http_latencia_p99:5m > 3
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "p99 de latencia HTTP > 3 s"
+          descripcion: "p99 = {{ $value | humanizeDuration }}."
+
+      - alert: PhpFpmMaxChildrenAlcanzado
+        expr: increase(phpfpm_max_children_reached[10m]) > 0
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "php-fpm alcanzó pm.max_children en {{ $labels.instance }}"
+          descripcion: "Revisar dimensionamiento del pool (infra/php-fpm) o agregar nodos web."
+
+      - alert: PhpFpmColaEscucha
+        expr: phpfpm_listen_queue > 0
+        for: 2m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Peticiones encoladas en php-fpm ({{ $labels.instance }})"
+          descripcion: "{{ $value }} conexiones esperan un proceso libre: saturación del nodo web."
+          runbook: docs/runbooks/caida-servidor-app.md
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-colas
+    rules:
+      - alert: ColaFinancieroAtrasada
+        expr: corelana:cola_pendientes:suma{cola="financiero"} > 50
+        for: 2m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Cola financiero con {{ $value }} trabajos pendientes"
+          descripcion: "Operaciones financieras asíncronas retrasadas. Verificar workers de Horizon."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: ColaEventosAtrasada
+        expr: corelana:cola_pendientes:suma{cola="eventos"} > 1000
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Cola eventos (outbox) con {{ $value }} pendientes"
+          descripcion: "Entrega de eventos de dominio retrasada."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: ColaReportesSaturada
+        expr: corelana:cola_pendientes:suma{cola="reportes"} > 20
+        for: 10m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Cola reportes con {{ $value }} solicitudes en espera"
+          descripcion: "Reportes masivos acumulados; no escalar procesos sin revisar la réplica."
+          runbook: docs/runbooks/cola-reportes-saturada.md
+
+      - alert: ColaAtrasada
+        expr: corelana:cola_pendientes:suma{cola!~"financiero|eventos|reportes"} > 500
+        for: 10m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Cola {{ $labels.cola }} con {{ $value }} pendientes"
+          descripcion: "Backlog sostenido durante 10 minutos."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: ColaEstancada
+        expr: |
+          corelana:cola_pendientes:suma > 0
+            and min_over_time(corelana:cola_pendientes:suma[15m]) > 0
+            and delta(corelana:cola_pendientes:suma[15m]) >= 0
+            unless corelana:cola_reservados:suma > 0
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Cola {{ $labels.cola }} sin consumo en 15 minutos"
+          descripcion: "Hay trabajos pendientes y ninguno reservado: no hay workers activos para la cola."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: TrabajosFallidosFinanciero
+        expr: corelana_trabajos_fallidos_ultima_hora{cola="financiero"} > 0
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Trabajos fallidos en la cola financiero"
+          descripcion: "{{ $value }} trabajos fallidos en la última hora. Revisar failed_jobs; NO reintentar a ciegas."
+
+      - alert: TrabajosFallidos
+        expr: corelana_trabajos_fallidos_ultima_hora{cola!="financiero"} > 10
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} trabajos fallidos/hora en {{ $labels.cola }}"
+          descripcion: "Revisar failed_jobs y logs con el id_correlacion del trabajo."
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-postgresql
+    rules:
+      - alert: PostgresCaido
+        expr: pg_up == 0
+        for: 1m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "PostgreSQL no responde ({{ $labels.instance }})"
+          descripcion: "El exportador no puede conectarse. NO promover réplica sin seguir el runbook."
+          runbook: docs/runbooks/caida-postgresql-primario.md
+
+      - alert: PostgresConexionesAltas
+        expr: corelana:pg_conexiones_uso:proporcion > 0.8
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Conexiones PostgreSQL al {{ $value | humanizePercentage }} de max_connections"
+          descripcion: "Revisar default_pool_size de PgBouncer y conexiones directas (workers, reportes)."
+
+      - alert: ReplicaRetrasoBytes
+        expr: corelana_replicacion_primario_retraso_bytes > 1073741824
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Réplica {{ $labels.replica }} con {{ $value | humanize1024 }}B de WAL pendiente"
+          descripcion: "Retraso de aplicación de WAL > 1 GiB."
+          runbook: docs/runbooks/replica-atrasada.md
+
+      - alert: ReplicaRetrasoAdvertencia
+        expr: corelana_replicacion_replica_retraso_segundos > 30
+        for: 2m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Réplica {{ $labels.instance }} atrasada {{ $value | humanizeDuration }}"
+          descripcion: "Reportes pueden mostrar datos desactualizados (> 30 s)."
+          runbook: docs/runbooks/replica-atrasada.md
+
+      - alert: ReplicaRetrasoCritico
+        expr: corelana_replicacion_replica_retraso_segundos > 300
+        for: 2m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Réplica {{ $labels.instance }} atrasada {{ $value | humanizeDuration }}"
+          descripcion: "Retraso > 5 min: considerar retirar la réplica del pool de lectura."
+          runbook: docs/runbooks/replica-atrasada.md
+
+      - alert: TransaccionInactivaAbierta
+        expr: corelana_transacciones_max_segundos{estado="idle in transaction"} > 300
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Transacción 'idle in transaction' de {{ $value | humanizeDuration }}"
+          descripcion: "Retiene bloqueos y frena VACUUM. idle_in_transaction_session_timeout debería cortarla."
+
+      - alert: TransaccionLargaPrimario
+        expr: corelana_transacciones_max_segundos{estado="active", rol_pg="primario"} > 600
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Transacción activa de {{ $value | humanizeDuration }} en el primario"
+          descripcion: "Las consultas largas (reportes) deben ir a la réplica."
+
+      - alert: PostgresDeadlocks
+        expr: increase(pg_stat_database_deadlocks{datname!~"template.*|postgres"}[10m]) > 0
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} deadlocks en {{ $labels.datname }} (10 min)"
+          descripcion: "Revisar orden de lockForUpdate en las Acciones financieras (log_lock_waits)."
+
+      - alert: PostgresBloqueosEsperando
+        expr: corelana_bloqueos_esperando_sesiones > 10
+        for: 2m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} sesiones esperando bloqueos"
+          descripcion: "Contención de bloqueos (p. ej. pagos concurrentes sobre el mismo crédito o folios)."
+
+      - alert: PostgresWraparoundXid
+        expr: corelana_xid_edad > 1000000000
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Edad de XID {{ $value }} en {{ $labels.base }}"
+          descripcion: "Riesgo de wraparound: ejecutar VACUUM FREEZE planificado."
+
+      - alert: OutboxAcumulado
+        expr: corelana_outbox_pendientes > 1000
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} eventos del outbox sin publicar"
+          descripcion: "Verificar el proceso corelana:outbox:publicar --continuo."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: OutboxEventoAntiguo
+        expr: corelana_outbox_antiguedad_segundos > 300
+        for: 2m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Evento del outbox pendiente desde hace {{ $value | humanizeDuration }}"
+          descripcion: "El relevo del outbox no está publicando o hay un evento con reintentos."
+          runbook: docs/runbooks/workers-caidos.md
+
+      - alert: AutovacuumAtrasado
+        expr: |
+          corelana_tablas_proporcion_muertas > 0.2
+            and corelana_tablas_tuplas_muertas > 100000
+        for: 30m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Tabla {{ $labels.tabla }} con {{ $value | humanizePercentage }} de tuplas muertas"
+          descripcion: "Autovacuum no alcanza la tasa de cambios. Ajustar autovacuum_vacuum_scale_factor por tabla."
+
+      - alert: TablaSinVacuum
+        expr: |
+          corelana_tablas_segundos_desde_vacuum > 172800
+            and corelana_tablas_tuplas_muertas > 100000
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Tabla {{ $labels.tabla }} sin vacuum en más de 48 h"
+          descripcion: "Posible transacción larga o slot de replicación reteniendo xmin."
+
+      - alert: ArchivadoWalFallando
+        expr: increase(pg_stat_archiver_failed_count[10m]) > 0
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Fallos de archive_command en {{ $labels.instance }}"
+          descripcion: "WAL no llega al repositorio de respaldos: el RPO está en riesgo y pg_wal crecerá."
+          runbook: docs/runbooks/restauracion-pitr.md
+
+      - alert: ArchivadoWalDetenido
+        # Con archive_timeout=60s nunca debería superar unos minutos.
+        expr: pg_stat_archiver_last_archive_age > 3600
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Último WAL archivado hace {{ $value | humanizeDuration }}"
+          descripcion: "Verificar archive_command / pgBackRest."
+
+      - alert: ParticionDefaultConFilas
+        expr: corelana_particion_default_filas > 0
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} filas en la partición DEFAULT de {{ $labels.tabla }}"
+          descripcion: "Faltan particiones futuras; corelana:auditoria:particiones fallará para ese rango."
+          runbook: docs/runbooks/auditoria.md
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-pgbouncer
+    rules:
+      - alert: PgBouncerCaido
+        expr: pgbouncer_up == 0
+        for: 1m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "PgBouncer no responde ({{ $labels.instance }})"
+          descripcion: "La aplicación no puede obtener conexiones."
+
+      - alert: PgBouncerClientesEsperando
+        expr: sum by (instance, database) (pgbouncer_pools_client_waiting_connections) > 0
+        for: 1m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $value }} clientes esperando conexión en {{ $labels.database }}"
+          descripcion: "Pool agotado: revisar default_pool_size y transacciones largas."
+
+      - alert: PgBouncerEsperaMaxima
+        expr: max by (instance, database) (pgbouncer_pools_client_maxwait_seconds) > 5
+        for: 1m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Espera máxima de {{ $value }} s por conexión en {{ $labels.database }}"
+          descripcion: "Las solicitudes HTTP superarán su tiempo límite."
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-redis
+    rules:
+      - alert: RedisCaido
+        expr: redis_up == 0
+        for: 1m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Redis {{ $labels.job }} caído"
+          descripcion: "Caché/sesiones/colas no disponibles."
+          runbook: docs/runbooks/caida-redis.md
+
+      - alert: RedisMemoriaAlta
+        expr: |
+          redis_memory_used_bytes / (redis_memory_max_bytes > 0) > 0.85
+        for: 5m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Redis {{ $labels.job }} usa {{ $value | humanizePercentage }} de maxmemory"
+          descripcion: "En redis-colas (noeviction) al llegar a 100 % se rechazan escrituras: no se encolan trabajos."
+          runbook: docs/runbooks/caida-redis.md
+
+      - alert: RedisColasMemoriaCritica
+        expr: |
+          redis_memory_used_bytes{job="redis-colas"} / (redis_memory_max_bytes{job="redis-colas"} > 0) > 0.95
+        for: 1m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Redis de colas al {{ $value | humanizePercentage }} de memoria"
+          descripcion: "Inminente rechazo de escrituras (OOM command not allowed)."
+          runbook: docs/runbooks/caida-redis.md
+
+      - alert: RedisColasDesalojoDeLlaves
+        expr: increase(redis_evicted_keys_total{job="redis-colas"}[5m]) > 0
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Redis de colas está desalojando llaves"
+          descripcion: "Se están PERDIENDO trabajos. maxmemory-policy debe ser noeviction."
+          runbook: docs/runbooks/caida-redis.md
+
+      - alert: RedisConexionesRechazadas
+        expr: increase(redis_rejected_connections_total[5m]) > 0
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Redis {{ $labels.job }} rechazó conexiones"
+          descripcion: "Se alcanzó maxclients."
+
+      - alert: RedisAofError
+        expr: redis_aof_last_write_status{job="redis-colas"} == 0 or redis_aof_last_bgrewrite_status{job="redis-colas"} == 0
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Error de persistencia AOF en Redis de colas"
+          descripcion: "Revisar disco del nodo Redis; los trabajos podrían no sobrevivir a un reinicio."
+          runbook: docs/runbooks/caida-redis.md
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-nodos
+    rules:
+      # Requiere node_exporter en cada VPS (no incluido en el compose de desarrollo).
+      - alert: DiscoPocoEspacio
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.15
+        for: 10m
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "{{ $labels.instance }}:{{ $labels.mountpoint }} con menos de 15 % libre"
+          descripcion: "En nodos PostgreSQL el llenado de pg_wal detiene la base."
+
+      - alert: DiscoCritico
+        expr: |
+          node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs"}
+            / node_filesystem_size_bytes{fstype!~"tmpfs|overlay|squashfs"} < 0.05
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "{{ $labels.instance }}:{{ $labels.mountpoint }} con menos de 5 % libre"
+          descripcion: "Liberar espacio de inmediato."
+
+      - alert: MinioNodosFueraDeLinea
+        expr: minio_cluster_nodes_offline_total > 0
+        for: 5m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "{{ $value }} nodos de MinIO fuera de línea"
+          descripcion: "Documentos/exportaciones en riesgo."
+
+  # ---------------------------------------------------------------------------
+  - name: corelana-respaldos
+    rules:
+      # Métricas escritas por infra/observabilidad/textfile/backup-metricas.sh
+      # (colector textfile de node_exporter). Solo aplica en producción/staging.
+      - alert: RespaldoCompletoVencido
+        expr: time() - corelana_backup_ultimo_exito_timestamp{tipo="full"} > 8 * 86400
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "Último respaldo completo hace {{ $value | humanizeDuration }}"
+          descripcion: "La política exige un full semanal (pgBackRest)."
+          runbook: docs/runbooks/restauracion-pitr.md
+
+      - alert: RespaldoDiferencialVencido
+        expr: time() - corelana_backup_ultimo_exito_timestamp{tipo="diff"} > 2 * 86400
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Último respaldo diferencial hace {{ $value | humanizeDuration }}"
+          descripcion: "La política exige un diferencial diario."
+
+      - alert: StanzaPgBackRestConError
+        expr: corelana_backup_estado_stanza != 0
+        for: 30m
+        labels:
+          severidad: critica
+        annotations:
+          resumen: "pgbackrest info reporta estado {{ $value }} en la stanza {{ $labels.stanza }}"
+          descripcion: "Repositorio inaccesible o stanza dañada: ejecutar pgbackrest check."
+          runbook: docs/runbooks/restauracion-pitr.md
+
+      - alert: PruebaRestauracionVencida
+        expr: time() - corelana_backup_prueba_restauracion_timestamp > 35 * 86400
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "Sin prueba de restauración exitosa en más de 35 días"
+          descripcion: "Ejecutar infra/backup/probar-restauracion.sh."
+
+      - alert: MetricasRespaldoAusentes
+        expr: absent(corelana_backup_ultimo_exito_timestamp{tipo="full"})
+        for: 1h
+        labels:
+          severidad: advertencia
+        annotations:
+          resumen: "No hay métricas de respaldo"
+          descripcion: "El script backup-metricas.sh no se ejecuta o node_exporter no lee el textfile (ignorar en desarrollo)."

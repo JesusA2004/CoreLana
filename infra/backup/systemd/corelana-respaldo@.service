@@ -1,0 +1,19 @@
+# CoreLana — respaldo pgBackRest. Instancias: corelana-respaldo@full / corelana-respaldo@diff
+[Unit]
+Description=CoreLana respaldo pgBackRest (%i)
+After=postgresql.service
+ConditionPathExists=/etc/pgbackrest/pgbackrest.conf
+
+[Service]
+Type=oneshot
+User=postgres
+Group=postgres
+EnvironmentFile=/etc/pgbackrest/secretos.env
+# Solo en el nodo que es primario en este momento (tras failover el timer sigue funcionando).
+ExecCondition=/bin/sh -c '[ "$(/usr/bin/psql -XAtqc "SELECT pg_is_in_recovery()" -d postgres)" = "f" ]'
+ExecStart=/usr/bin/pgbackrest --stanza=corelana --type=%i backup
+ExecStartPost=/usr/bin/pgbackrest --stanza=corelana check
+ExecStartPost=/srv/corelana/bin/backup-metricas.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

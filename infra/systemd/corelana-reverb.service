@@ -1,0 +1,25 @@
+# CoreLana — Reverb (WebSockets). Escalado horizontal con REVERB_SCALING_ENABLED=true.
+[Unit]
+Description=CoreLana Reverb
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=corelana
+Group=corelana
+WorkingDirectory=/srv/corelana/current
+EnvironmentFile=-/etc/corelana/entorno
+ExecStart=/usr/bin/php /srv/corelana/current/artisan reverb:start --host=0.0.0.0 --port=8080
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=30
+LimitNOFILE=100000
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+SyslogIdentifier=corelana-reverb
+
+[Install]
+WantedBy=multi-user.target

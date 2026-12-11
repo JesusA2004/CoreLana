@@ -1,0 +1,10 @@
+[
+    { "usuario": "k6.cajero1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "cajero", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000101" },
+    { "usuario": "k6.cajero2@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "cajero", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000102" },
+    { "usuario": "k6.gestor1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "gestor", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000101" },
+    { "usuario": "k6.gestor2@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "gestor", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000102" },
+    { "usuario": "k6.ejecutivo1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "ejecutivo", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000101" },
+    { "usuario": "k6.tesorero1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "tesorero", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": null },
+    { "usuario": "k6.gerente1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "gerente_sucursal", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": "01900000-0000-7000-8000-000000000101" },
+    { "usuario": "k6.director1@staging.invalid", "password": "CAMBIAR-EN-STAGING", "rol": "director", "empresa_uuid": "01900000-0000-7000-8000-000000000001", "sucursal_uuid": null }
+]

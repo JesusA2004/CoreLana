@@ -1,0 +1,29 @@
+# CoreLana — relevo continuo del outbox transaccional.
+# FOR UPDATE SKIP LOCKED: es seguro tener una instancia por nodo de workers.
+# Además el scheduler ejecuta `corelana:outbox:publicar` cada minuto como red de seguridad.
+[Unit]
+Description=CoreLana relevo outbox (corelana:outbox:publicar --continuo)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=corelana
+Group=corelana
+WorkingDirectory=/srv/corelana/current
+EnvironmentFile=-/etc/corelana/entorno
+ExecStart=/usr/bin/php /srv/corelana/current/artisan corelana:outbox:publicar --continuo
+Restart=always
+RestartSec=3
+# Recarga en deploy: systemctl restart corelana-outbox (el lote en curso es transaccional).
+KillSignal=SIGTERM
+TimeoutStopSec=30
+# Reciclado preventivo de memoria (proceso PHP de larga vida)
+RuntimeMaxSec=6h
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+SyslogIdentifier=corelana-outbox
+
+[Install]
+WantedBy=multi-user.target

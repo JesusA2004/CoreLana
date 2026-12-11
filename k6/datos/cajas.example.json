@@ -1,0 +1,4 @@
+[
+    { "uuid": "01900000-0000-7000-8000-000000030001", "sucursal_uuid": "01900000-0000-7000-8000-000000000101", "cajero_usuario": "k6.cajero1@staging.invalid", "fondo_inicial": "5000.00" },
+    { "uuid": "01900000-0000-7000-8000-000000030002", "sucursal_uuid": "01900000-0000-7000-8000-000000000102", "cajero_usuario": "k6.cajero2@staging.invalid", "fondo_inicial": "5000.00" }
+]

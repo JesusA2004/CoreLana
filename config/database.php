@@ -210,6 +210,21 @@ return [
             'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
         ],
 
+        // Redis dedicado a colas (maxmemory-policy noeviction + AOF). Nunca compartir con la
+        // caché (allkeys-lru): una política de expulsión podría borrar jobs. Ver docs/redis.md.
+        'colas' => [
+            'url' => env('REDIS_COLAS_URL'),
+            'host' => env('REDIS_COLAS_HOST', env('REDIS_HOST', '127.0.0.1')),
+            'username' => env('REDIS_COLAS_USERNAME', env('REDIS_USERNAME')),
+            'password' => env('REDIS_COLAS_PASSWORD', env('REDIS_PASSWORD')),
+            'port' => env('REDIS_COLAS_PORT', env('REDIS_PORT', '6379')),
+            'database' => env('REDIS_COLAS_DB', '0'),
+            'max_retries' => env('REDIS_MAX_RETRIES', 3),
+            'backoff_algorithm' => env('REDIS_BACKOFF_ALGORITHM', 'decorrelated_jitter'),
+            'backoff_base' => env('REDIS_BACKOFF_BASE', 100),
+            'backoff_cap' => env('REDIS_BACKOFF_CAP', 1000),
+        ],
+
     ],
 
 ];

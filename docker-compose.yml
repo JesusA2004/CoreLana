@@ -1,0 +1,389 @@
+# =============================================================================
+# CoreLana — entorno de DESARROLLO / CI en Linux (no producción).
+#
+#   cp infra/docker/env.docker.example .env      # y ajustar
+#   docker compose up -d --build
+#   docker compose exec app composer install
+#   docker compose exec app npm ci && docker compose exec app npm run build
+#   docker compose run --rm migrar                # paso único de migraciones
+#   docker compose --profile paquetes up -d       # horizon + reverb (requieren laravel/horizon y laravel/reverb)
+#   docker compose --profile observabilidad up -d # prometheus, grafana y exporters
+#
+# El código se monta desde el host (bind mount). En producción se usa la imagen "app"
+# inmutable (infra/docker/app/Dockerfile --target app) y los despliegues de infra/deploy.
+# Secretos: solo placeholders; nunca commitear .env.
+# =============================================================================
+name: corelana
+
+x-app: &app
+  build:
+    context: .
+    dockerfile: infra/docker/app/Dockerfile
+    target: dev
+  image: corelana/app:dev
+  env_file: .env
+  environment: &app-env
+    DB_CONNECTION: pgsql
+    # La app va por PgBouncer (modo transacción) => prepares emulados.
+    DB_HOST: pgbouncer
+    DB_PORT: "6432"
+    DB_PGBOUNCER: "true"
+    DB_REPORTES_HOST: pgbouncer
+    DB_REPORTES_PORT: "6432"
+    REDIS_CLIENT: phpredis
+    REDIS_HOST: redis-cache
+    REDIS_COLAS_HOST: redis-colas
+    CACHE_STORE: redis
+    SESSION_DRIVER: redis
+    QUEUE_CONNECTION: redis
+    REDIS_QUEUE_RETRY_AFTER: "150"   # > --timeout=120 de "worker"
+    FILESYSTEM_DISK: s3
+    AWS_ENDPOINT: http://minio:9000
+    AWS_USE_PATH_STYLE_ENDPOINT: "true"
+    MAIL_MAILER: smtp
+    MAIL_HOST: mailpit
+    MAIL_PORT: "1025"
+    BROWSERSHOT_CHROME_PATH: /usr/bin/chromium
+    BROWSERSHOT_NODE_BINARY: /usr/local/bin/node
+    LOG_CHANNEL: stderr
+    LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+  volumes:
+    - .:/var/www/html
+  depends_on:
+    pgbouncer:
+      condition: service_started
+    redis-cache:
+      condition: service_healthy
+    redis-colas:
+      condition: service_healthy
+  restart: unless-stopped
+  networks: [corelana]
+
+services:
+  # ---------------------------------------------------------------- aplicación
+  app:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_INSTANCIA: app-1
+    healthcheck:
+      test: ["CMD-SHELL", "SCRIPT_NAME=/fpm-ping SCRIPT_FILENAME=/fpm-ping REQUEST_METHOD=GET cgi-fcgi -bind -connect 127.0.0.1:9000 | grep -q pong"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "${CORELANA_HTTP_PORT:-8080}:80"
+    volumes:
+      - ./public:/var/www/html/public:ro
+      - ./infra/nginx/contenedor.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./infra/nginx/snippets:/etc/nginx/snippets:ro
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/nginx-salud"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Paso ÚNICO de migraciones (equivale al host designado en producción).
+  migrar:
+    <<: *app
+    environment:
+      <<: *app-env
+      # Migraciones directo al primario (no por PgBouncer): DDL, advisory locks de --isolated.
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_PGBOUNCER: "false"
+    command: ["php", "artisan", "migrate", "--force", "--isolated"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+    profiles: ["herramientas"]
+
+  # Trabajador de colas genérico (sin Horizon). Con el perfil "paquetes" usar "horizon".
+  worker:
+    <<: *app
+    command: ["php", "artisan", "queue:work", "redis",
+              "--queue=financiero,eventos,integraciones,conciliaciones,notificaciones,documentos,geolocalizacion,default",
+              "--sleep=1", "--tries=3", "--timeout=120", "--max-time=3600", "--memory=256"]
+    stop_grace_period: 150s
+    healthcheck:
+      disable: true
+
+  # Requiere en config/queue.php la conexión "redis-largos" (retry_after 1900) y en
+  # config/database.php la conexión redis "colas" (REDIS_COLAS_HOST); ver infra/laravel-config/horizon.php.
+  # Con retry_after=90 un reporte de 30 min se re-entregaría a otro worker (duplicado).
+  worker-reportes:
+    <<: *app
+    command: ["php", "artisan", "queue:work", "redis-largos", "--queue=reportes,analitica,mantenimiento",
+              "--sleep=3", "--tries=1", "--timeout=1800", "--max-jobs=20", "--memory=1024"]
+    stop_grace_period: 1830s
+    healthcheck:
+      disable: true
+
+  horizon:
+    <<: *app
+    command: ["php", "artisan", "horizon"]
+    stop_grace_period: 1830s   # >= timeout del supervisor más largo (reportes)
+    healthcheck:
+      test: ["CMD", "php", "artisan", "horizon:status"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    profiles: ["paquetes"]
+
+  scheduler:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_INSTANCIA: scheduler-1
+    command: ["php", "artisan", "schedule:work"]
+    healthcheck:
+      disable: true
+
+  outbox:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_INSTANCIA: outbox-1
+    # Relevo continuo (SKIP LOCKED: varias réplicas son seguras).
+    command: ["php", "artisan", "corelana:outbox:publicar", "--continuo"]
+    stop_grace_period: 30s
+    healthcheck:
+      disable: true
+
+  reverb:
+    <<: *app
+    command: ["php", "artisan", "reverb:start", "--host=0.0.0.0", "--port=8080"]
+    healthcheck:
+      disable: true
+    profiles: ["paquetes"]
+
+  # ---------------------------------------------------------------- datos
+  postgres:
+    image: ${POSTGIS_IMAGE:-postgis/postgis:18-3.6}
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-CAMBIAR_superusuario}
+      POSTGRES_DB: postgres
+      CORELANA_DB_PASSWORD: ${DB_PASSWORD:-CAMBIAR_app}
+      CORELANA_REPORTES_PASSWORD: ${DB_REPORTES_PASSWORD:-CAMBIAR_reportes}
+    command:
+      - postgres
+      - -c
+      - config_file=/etc/postgresql/postgresql.conf
+    volumes:
+      # PostgreSQL 18 en imagen oficial: el volumen se monta en /var/lib/postgresql
+      # (PGDATA=/var/lib/postgresql/18/docker), no en .../data como en versiones previas.
+      - pgdata:/var/lib/postgresql
+      - ./infra/postgresql/postgresql.comun.conf:/etc/postgresql/postgresql.conf:ro
+      - ./infra/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "${CORELANA_PG_PORT:-55432}:5432"
+    shm_size: 512mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks: [corelana]
+
+  pgbouncer:
+    image: ${PGBOUNCER_IMAGE:-edoburu/pgbouncer:latest}   # TODO(infra): fijar versión/digest
+    volumes:
+      - ./infra/pgbouncer/pgbouncer.docker.ini:/etc/pgbouncer/pgbouncer.ini:ro
+      - ./infra/pgbouncer/userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${CORELANA_PGBOUNCER_PORT:-56432}:6432"
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Caché + sesiones + locks (onOneServer, withoutOverlapping). Puede expulsar llaves.
+  redis-cache:
+    image: redis:7.4-alpine
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./infra/redis/redis-cache.conf:/usr/local/etc/redis/redis.conf:ro
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Colas + Horizon. NUNCA expulsa (noeviction) y persiste con AOF.
+  redis-colas:
+    image: redis:7.4-alpine
+    command: ["redis-server", "/usr/local/etc/redis/redis.conf"]
+    volumes:
+      - ./infra/redis/redis-colas.conf:/usr/local/etc/redis/redis.conf:ro
+      - redis-colas-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+    networks: [corelana]
+
+  minio:
+    image: minio/minio:latest   # TODO(infra): fijar RELEASE.* en CI
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${AWS_ACCESS_KEY_ID:-corelana_minio}
+      MINIO_ROOT_PASSWORD: ${AWS_SECRET_ACCESS_KEY:-CAMBIAR_minio_secreto}
+      MINIO_PROMETHEUS_AUTH_TYPE: public
+    volumes:
+      - minio-data:/data
+    ports:
+      - "${CORELANA_MINIO_CONSOLA_PORT:-9001}:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Crea el bucket privado de la app (una vez).
+  minio-init:
+    image: minio/mc:latest
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mc alias set local http://minio:9000 "$${MINIO_USER}" "$${MINIO_PASS}" &&
+        mc mb --ignore-existing local/$${BUCKET} &&
+        mc anonymous set none local/$${BUCKET}
+    environment:
+      MINIO_USER: ${AWS_ACCESS_KEY_ID:-corelana_minio}
+      MINIO_PASS: ${AWS_SECRET_ACCESS_KEY:-CAMBIAR_minio_secreto}
+      BUCKET: ${AWS_BUCKET:-corelana}
+    restart: "no"
+    networks: [corelana]
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "${CORELANA_MAILPIT_PORT:-8025}:8025"
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Chrome remoto OPCIONAL: la imagen app ya trae chromium. Útil si se separa la carga de PDF
+  # (Browsershot ->setRemoteInstance('chrome', 9222)).
+  chrome:
+    image: chromedp/headless-shell:latest
+    shm_size: 1gb
+    profiles: ["chrome-remoto"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  # ---------------------------------------------------------------- observabilidad
+  prometheus:
+    image: prom/prometheus:latest
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=15d
+      - --web.enable-lifecycle
+    volumes:
+      - ./infra/observabilidad/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "${CORELANA_PROMETHEUS_PORT:-9090}:9090"
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  grafana:
+    image: grafana/grafana:latest
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-CAMBIAR_grafana}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./infra/observabilidad/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/observabilidad/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "${CORELANA_GRAFANA_PORT:-3000}:3000"
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:latest
+    environment:
+      DATA_SOURCE_URI: postgres:5432/corelana?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_EXPORTER_USER:-corelana_monitor}
+      DATA_SOURCE_PASS: ${POSTGRES_EXPORTER_PASSWORD:-CAMBIAR_monitor}
+    command:
+      - --extend.query-path=/etc/postgres_exporter/queries.yml
+      - --collector.stat_statements
+    volumes:
+      - ./infra/observabilidad/postgres_exporter/queries.yml:/etc/postgres_exporter/queries.yml:ro
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  pgbouncer-exporter:
+    image: prometheuscommunity/pgbouncer-exporter:latest
+    command:
+      - --pgBouncer.connectionString=postgres://${POSTGRES_EXPORTER_USER:-corelana_monitor}:${POSTGRES_EXPORTER_PASSWORD:-CAMBIAR_monitor}@pgbouncer:6432/pgbouncer?sslmode=disable
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  redis-cache-exporter:
+    image: oliver006/redis_exporter:latest
+    environment:
+      REDIS_ADDR: redis://redis-cache:6379
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  redis-colas-exporter:
+    image: oliver006/redis_exporter:latest
+    environment:
+      REDIS_ADDR: redis://redis-colas:6379
+      # Longitud de colas Laravel ("queues:<nombre>", ":reserved", ":delayed") con el prefijo
+      # de REDIS_PREFIX (por defecto "<slug APP_NAME>-database-").
+      REDIS_EXPORTER_CHECK_KEYS: ${REDIS_COLAS_LLAVES:-db0=corelana-database-queues:*}
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+  phpfpm-exporter:
+    image: hipages/php-fpm_exporter:latest
+    environment:
+      PHP_FPM_SCRAPE_URI: tcp://app:9000/fpm-status
+    profiles: ["observabilidad"]
+    restart: unless-stopped
+    networks: [corelana]
+
+networks:
+  corelana:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redis-colas-data:
+  minio-data:
+  prometheus-data:
+  grafana-data:

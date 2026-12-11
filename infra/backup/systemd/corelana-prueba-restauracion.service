@@ -1,0 +1,9 @@
+[Unit]
+Description=CoreLana prueba de restauración (pgBackRest -> instancia temporal)
+
+[Service]
+Type=oneshot
+User=postgres
+EnvironmentFile=/etc/pgbackrest/secretos.env
+ExecStart=/srv/corelana/bin/probar-restauracion.sh
+TimeoutStartSec=6h

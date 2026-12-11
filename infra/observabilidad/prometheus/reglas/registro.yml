@@ -1,0 +1,51 @@
+# CoreLana — reglas de registro (series precalculadas para tableros y alertas).
+groups:
+  - name: corelana-registro
+    interval: 30s
+    rules:
+      # Backlog por cola (lista "queues:<cola>" de Laravel/Horizon en el Redis de colas).
+      # El prefijo real depende de REDIS_PREFIX (por defecto "corelana-database-").
+      - record: corelana:cola_pendientes:suma
+        expr: |
+          sum by (cola) (
+            label_replace(
+              redis_key_size{job="redis-colas", key=~".*queues:[a-z_]+"},
+              "cola", "$1", "key", ".*queues:([a-z_]+)"
+            )
+          )
+
+      # Trabajos diferidos/reintentos (zset "queues:<cola>:delayed").
+      - record: corelana:cola_diferidos:suma
+        expr: |
+          sum by (cola) (
+            label_replace(
+              redis_key_size{job="redis-colas", key=~".*queues:[a-z_]+:delayed"},
+              "cola", "$1", "key", ".*queues:([a-z_]+):delayed"
+            )
+          )
+
+      # Trabajos reservados (en ejecución) por cola.
+      - record: corelana:cola_reservados:suma
+        expr: |
+          sum by (cola) (
+            label_replace(
+              redis_key_size{job="redis-colas", key=~".*queues:[a-z_]+:reserved"},
+              "cola", "$1", "key", ".*queues:([a-z_]+):reserved"
+            )
+          )
+
+      # Latencia HTTP de la aplicación (requiere métricas de la app).
+      - record: corelana:http_latencia_p95:5m
+        expr: histogram_quantile(0.95, sum by (le) (rate(corelana_http_duracion_segundos_bucket[5m])))
+      - record: corelana:http_latencia_p99:5m
+        expr: histogram_quantile(0.99, sum by (le) (rate(corelana_http_duracion_segundos_bucket[5m])))
+      - record: corelana:http_tasa_5xx:5m
+        expr: |
+          sum(rate(corelana_http_peticiones_total{estado=~"5.."}[5m]))
+            / clamp_min(sum(rate(corelana_http_peticiones_total[5m])), 1e-9)
+
+      # Uso de conexiones de PostgreSQL (fracción de max_connections).
+      - record: corelana:pg_conexiones_uso:proporcion
+        expr: |
+          sum by (instance) (corelana_transacciones_conexiones)
+            / on (instance) max by (instance) (pg_settings_max_connections)

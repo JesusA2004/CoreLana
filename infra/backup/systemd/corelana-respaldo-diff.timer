@@ -1,0 +1,11 @@
+[Unit]
+Description=CoreLana respaldo diferencial diario
+
+[Timer]
+OnCalendar=Mon..Sat *-*-* 02:00:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+Unit=corelana-respaldo@diff.service
+
+[Install]
+WantedBy=timers.target

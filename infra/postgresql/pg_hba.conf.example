@@ -1,0 +1,17 @@
+# CoreLana — pg_hba.conf de referencia (primario y réplicas). Redes privadas de ejemplo.
+# TYPE   DATABASE        USER                   ADDRESS          METHOD
+local    all             postgres                                peer
+local    all             all                                     scram-sha-256
+# PgBouncer en nodos app (10.0.2.0/24) -> app y reportes
+hostssl  corelana        corelana               10.0.2.0/24      scram-sha-256
+hostssl  corelana        corelana_reportes      10.0.2.0/24      scram-sha-256
+hostssl  corelana        pgbouncer_auth         10.0.2.0/24      scram-sha-256
+# Host designado de migraciones (único)
+hostssl  corelana        corelana_migraciones   10.0.2.10/32     scram-sha-256
+# Monitoreo
+hostssl  corelana        corelana_monitor       10.0.3.0/24      scram-sha-256
+# Replicación entre servidores de BD (10.0.1.0/24)
+hostssl  replication     replicador             10.0.1.0/24      scram-sha-256
+# Todo lo demás: rechazado
+host     all             all                    0.0.0.0/0        reject
+host     all             all                    ::/0             reject

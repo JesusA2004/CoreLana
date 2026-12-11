@@ -40,8 +40,8 @@ return [
             'connection' => env('DB_QUEUE_CONNECTION'),
             'table' => env('DB_QUEUE_TABLE', 'jobs'),
             'queue' => env('DB_QUEUE', 'default'),
-            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 90),
-            'after_commit' => false,
+            'retry_after' => (int) env('DB_QUEUE_RETRY_AFTER', 150),
+            'after_commit' => true,
         ],
 
         'beanstalkd' => [
@@ -64,13 +64,26 @@ return [
             'after_commit' => false,
         ],
 
+        // retry_after debe ser MAYOR que el timeout del job más largo de la conexión;
+        // si no, otro worker toma el mismo job mientras el primero sigue ejecutándolo.
+        // after_commit: los jobs despachados dentro de una transacción se encolan solo si confirma.
         'redis' => [
             'driver' => 'redis',
-            'connection' => env('REDIS_QUEUE_CONNECTION', 'default'),
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'colas'),
             'queue' => env('REDIS_QUEUE', 'default'),
-            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 90),
+            'retry_after' => (int) env('REDIS_QUEUE_RETRY_AFTER', 150),
             'block_for' => null,
-            'after_commit' => false,
+            'after_commit' => true,
+        ],
+
+        // Jobs largos: reportes masivos y PDFs por lote (timeout de job hasta 1800 s).
+        'redis-largos' => [
+            'driver' => 'redis',
+            'connection' => env('REDIS_QUEUE_CONNECTION', 'colas'),
+            'queue' => 'reportes',
+            'retry_after' => (int) env('REDIS_LARGOS_RETRY_AFTER', 1900),
+            'block_for' => null,
+            'after_commit' => true,
         ],
 
         'deferred' => [

@@ -26,6 +26,11 @@ final class PublicarEventoOutbox implements ShouldQueue
     public function __construct(public EventoOutbox $evento)
     {
         $this->onQueue('eventos');
+
+        // El relevo encola DENTRO de su transacción para marcar "publicado" solo si el
+        // push a la cola tuvo éxito. Ignora after_commit de la conexión a propósito:
+        // si el commit falla tras el push habrá re-entrega, y los consumidores son idempotentes.
+        $this->beforeCommit();
     }
 
     public function handle(ContextoEmpresa $contexto): void

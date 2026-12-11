@@ -1,0 +1,106 @@
+# CoreLana — Prometheus (entorno docker-compose de desarrollo / CI).
+# Montaje esperado: ./infra/observabilidad/prometheus -> /etc/prometheus (solo lectura).
+# Los nombres de destino coinciden con los servicios de docker-compose.yml.
+# En VPS: usar file_sd (ver bloque comentado al final) y NO exponer :9090 a internet.
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    entorno: desarrollo        # produccion | staging | desarrollo
+    plataforma: corelana
+
+rule_files:
+  - /etc/prometheus/reglas/*.yml
+
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ['alertmanager:9093']
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # php-fpm (status en /fpm-status del pool) vía hipages/php-fpm_exporter.
+  - job_name: php-fpm
+    static_configs:
+      - targets: ['phpfpm-exporter:9253']
+        labels:
+          rol: web
+
+  # Métricas de la aplicación (latencia HTTP, negocio). REQUIERE instalar
+  # spatie/laravel-prometheus (o equivalente) y exponer /prometheus protegido
+  # por red interna. Contrato de nombres en docs/infraestructura.md:
+  #   corelana_http_peticiones_total{metodo,ruta,estado}
+  #   corelana_http_duracion_segundos_bucket{metodo,ruta,le}
+  # Mientras no exista el paquete este destino aparecerá como DOWN (esperado).
+  - job_name: corelana-app
+    metrics_path: /prometheus
+    static_configs:
+      - targets: ['web:80']
+        labels:
+          rol: web
+
+  # nginx stub_status (/nginx_status) requiere nginx/nginx-prometheus-exporter.
+  # Descomentar si se agrega el servicio "nginx-exporter" al compose.
+  # - job_name: nginx
+  #   static_configs:
+  #     - targets: ['nginx-exporter:9113']
+
+  - job_name: postgresql
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+        labels:
+          rol_pg: primario
+
+  - job_name: pgbouncer
+    static_configs:
+      - targets: ['pgbouncer-exporter:9127']
+
+  # Redis de caché (allkeys-lru) y Redis de colas (noeviction, AOF): instancias
+  # separadas; las alertas distinguen por job.
+  - job_name: redis-cache
+    static_configs:
+      - targets: ['redis-cache-exporter:9121']
+
+  # El exportador de colas debe arrancar con
+  #   --check-keys=db0=corelana-database-queues:*
+  # para producir redis_key_size{key="corelana-database-queues:<cola>"} (backlog).
+  - job_name: redis-colas
+    static_configs:
+      - targets: ['redis-colas-exporter:9121']
+
+  # MinIO: requiere MINIO_PROMETHEUS_AUTH_TYPE=public en el contenedor (solo dev)
+  # o un bearer token generado con `mc admin prometheus generate`.
+  - job_name: minio
+    metrics_path: /minio/v2/metrics/cluster
+    static_configs:
+      - targets: ['minio:9000']
+
+# ---------------------------------------------------------------------------
+# Ejemplo VPS / producción (reemplaza los static_configs de arriba).
+# Archivos en /etc/prometheus/destinos/*.json mantenidos por el aprovisionamiento:
+#   [{"targets": ["10.0.1.11:9253","10.0.1.12:9253"], "labels": {"rol": "web"}}]
+#
+#  - job_name: php-fpm
+#    file_sd_configs:
+#      - files: ['/etc/prometheus/destinos/php-fpm.json']
+#        refresh_interval: 1m
+#  - job_name: node
+#    file_sd_configs:
+#      - files: ['/etc/prometheus/destinos/node.json']
+#  - job_name: postgresql
+#    file_sd_configs:
+#      - files: ['/etc/prometheus/destinos/postgresql.json']   # primario y réplicas, label rol_pg
+#  - job_name: haproxy                                         # endpoint nativo de HAProxy 2.4+
+#    metrics_path: /metrics
+#    file_sd_configs:
+#      - files: ['/etc/prometheus/destinos/haproxy.json']
+#  - job_name: corelana-app
+#    metrics_path: /prometheus
+#    scheme: http
+#    file_sd_configs:
+#      - files: ['/etc/prometheus/destinos/app.json']

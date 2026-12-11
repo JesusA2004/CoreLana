@@ -1,0 +1,27 @@
+# CoreLana — scheduler. Todas las tareas usan onOneServer() (lock en Redis compartido),
+# por lo que puede habilitarse en 2+ nodos de workers para redundancia.
+[Unit]
+Description=CoreLana scheduler (schedule:work)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=corelana
+Group=corelana
+WorkingDirectory=/srv/corelana/current
+EnvironmentFile=-/etc/corelana/entorno
+ExecStart=/usr/bin/php /srv/corelana/current/artisan schedule:work
+Restart=always
+RestartSec=5
+KillSignal=SIGTERM
+KillMode=mixed
+TimeoutStopSec=120
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ReadWritePaths=/srv/corelana/shared/storage /tmp
+SyslogIdentifier=corelana-scheduler
+
+[Install]
+WantedBy=multi-user.target

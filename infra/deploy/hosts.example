@@ -1,0 +1,6 @@
+# host            rol       marca
+# Exactamente UN host con "migrador" (además debe tener /etc/corelana/host-migraciones).
+app-workers-1     workers   migrador
+app-workers-2     workers
+app-web-1         web
+app-web-2         web

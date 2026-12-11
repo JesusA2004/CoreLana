@@ -1,0 +1,4 @@
+# Datos generados por `php artisan corelana:datos-sinteticos` (pueden ser grandes y
+# contener credenciales de usuarios de staging). Solo se versionan los *.example.json.
+*.json
+!*.example.json

@@ -1,0 +1,36 @@
+# CoreLana — Horizon (systemd). Alternativa a infra/supervisor/corelana.conf: usar uno u otro.
+# Instalar: cp corelana-*.service /etc/systemd/system/ && systemctl daemon-reload
+#           systemctl enable --now corelana-horizon
+# Despliegue: `php artisan horizon:terminate` -> el proceso sale tras terminar sus jobs y
+# systemd lo relanza (Restart=always) en el release nuevo (WorkingDirectory es el symlink).
+[Unit]
+Description=CoreLana Horizon (colas Redis)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=corelana
+Group=corelana
+WorkingDirectory=/srv/corelana/current
+EnvironmentFile=-/etc/corelana/entorno
+ExecStart=/usr/bin/php /srv/corelana/current/artisan horizon
+Restart=always
+RestartSec=3
+# Apagado ordenado: SIGTERM -> Horizon deja de tomar jobs y espera los actuales.
+KillSignal=SIGTERM
+KillMode=mixed
+# >= timeout del supervisor más largo (reportes 1800 s) + margen.
+TimeoutStopSec=1830
+LimitNOFILE=65536
+# Endurecimiento
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+ReadWritePaths=/srv/corelana/shared/storage /tmp
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=corelana-horizon
+
+[Install]
+WantedBy=multi-user.target
