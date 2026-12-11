@@ -188,6 +188,20 @@ final class InstalarCatalogoBase
             'faltante' => ['1.5.01', '1.1.01', 'colaborador', 'caja'],
             'sobrante' => ['1.1.01', '2.3.02', 'caja', null],
         ]],
+        // Tesorería: traslados de efectivo (fondeos tesorería→sucursal/caja y remesas caja→banco).
+        // La cuenta 1.1.03 (efectivo en tránsito) se salda por fondeo/remesa como auxiliar.
+        'tesoreria.fondeo_enviado' => [TipoPoliza::Egreso, 'Fondeo enviado (efectivo en tránsito)', [
+            'importe' => ['1.1.03', '@banco_origen', 'principal', 'banco_origen'],
+        ]],
+        'tesoreria.fondeo_recibido' => [TipoPoliza::Diario, 'Fondeo recibido en destino', [
+            'importe' => ['@destino', '1.1.03', 'destino', 'principal'],
+        ]],
+        'tesoreria.remesa_enviada' => [TipoPoliza::Diario, 'Remesa enviada (efectivo en tránsito)', [
+            'importe' => ['1.1.03', '1.1.01', 'principal', 'origen'],
+        ]],
+        'tesoreria.remesa_confirmada' => [TipoPoliza::Ingreso, 'Remesa depositada en banco', [
+            'importe' => ['@banco_destino', '1.1.03', 'banco_destino', 'principal'],
+        ]],
         'condonacion.aplicada' => [TipoPoliza::Diario, 'Condonación / bonificación', [
             'capital' => ['5.2.01', '1.2.01'],
             'interes' => ['5.2.02', '1.2.02'],

@@ -61,8 +61,14 @@ it('cada regla base produce una póliza cuadrada con todos sus conceptos', funct
     foreach (InstalarCatalogoBase::REGLAS as $evento => [, , $lineas]) {
         $importes = [];
         $roles = ['principal', 'medio_pago'];
+        $variables = ['medio_pago' => '1.1.02'];
         foreach ($lineas as $concepto => $linea) {
             $importes[$concepto] = '12.34';
+            foreach ([$linea[0], $linea[1]] as $cuenta) {
+                if (str_starts_with($cuenta, '@')) {
+                    $variables[substr($cuenta, 1)] = '1.1.02';
+                }
+            }
             $roles[] = $linea[2] ?? 'principal';
             $roles[] = $linea[3] ?? 'principal';
         }
@@ -73,7 +79,7 @@ it('cada regla base produce una póliza cuadrada con todos sus conceptos', funct
 
         $poliza = $motor->contabilizar(new EventoContable(
             $this->empresa->id, $evento, (string) Str::uuid7(), '2026-03-15', $importes,
-            terceros: $terceros, cuentas: ['medio_pago' => '1.1.02'],
+            terceros: $terceros, cuentas: $variables,
         ));
 
         expect($poliza->estaContabilizada())->toBeTrue("{$evento} no se contabilizó");
