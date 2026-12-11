@@ -21,6 +21,7 @@ final class RecursoSucursal extends JsonResource
         return [
             'uuid' => $this->uuid,
             'codigo' => $this->codigo,
+            'prefijo_contrato' => $this->prefijo_contrato,
             'nombre' => $this->nombre,
             'estado' => $this->estado->value,
             'region_uuid' => $this->whenLoaded('region', fn () => $this->region?->uuid),

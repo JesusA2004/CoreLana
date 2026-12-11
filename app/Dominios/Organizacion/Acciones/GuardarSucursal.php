@@ -21,7 +21,7 @@ use InvalidArgumentException;
  */
 final class GuardarSucursal
 {
-    private const CAMPOS = ['codigo', 'nombre', 'calle', 'numero_exterior', 'numero_interior', 'colonia', 'municipio',
+    private const CAMPOS = ['codigo', 'nombre', 'prefijo_contrato', 'calle', 'numero_exterior', 'numero_interior', 'colonia', 'municipio',
         'estado_geografico', 'codigo_postal', 'pais', 'telefono', 'responsable_usuario_id', 'zona_horaria'];
 
     public function __construct(private readonly Auditoria $auditoria, private readonly ServicioSuscripcion $suscripcion) {}

@@ -57,6 +57,7 @@ return new class extends Migration
             $table->unsignedBigInteger('zona_id')->nullable();
             $table->string('codigo', 40);
             $table->string('nombre', 150);
+            $table->string('prefijo_contrato', 3)->nullable()->comment('3 letras para el número de contrato, p. ej. ORI (Orizaba) → ORI26S0001');
             $table->string('calle', 200)->nullable();
             $table->string('numero_exterior', 30)->nullable();
             $table->string('numero_interior', 30)->nullable();
@@ -80,6 +81,8 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'region_id'])->references(['empresa_id', 'id'])->on('regiones')->restrictOnDelete();
             $table->foreign(['empresa_id', 'zona_id'])->references(['empresa_id', 'id'])->on('zonas')->restrictOnDelete();
         });
+        DB::statement("ALTER TABLE sucursales ADD CONSTRAINT sucursales_prefijo_contrato_chk CHECK (prefijo_contrato IS NULL OR prefijo_contrato ~ '^[A-Z]{3}$')");
+        DB::statement('CREATE UNIQUE INDEX sucursales_prefijo_contrato_unico ON sucursales (empresa_id, prefijo_contrato) WHERE prefijo_contrato IS NOT NULL');
         DB::statement('ALTER TABLE sucursales ADD COLUMN ubicacion geography(Point, 4326) NULL');
         DB::statement('ALTER TABLE sucursales ADD COLUMN latitud double precision GENERATED ALWAYS AS (ST_Y(ubicacion::geometry)) STORED');
         DB::statement('ALTER TABLE sucursales ADD COLUMN longitud double precision GENERATED ALWAYS AS (ST_X(ubicacion::geometry)) STORED');

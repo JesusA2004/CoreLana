@@ -24,6 +24,7 @@ final class SolicitudSucursal extends FormRequest
         return [
             'codigo' => [$req, 'string', 'max:40', 'regex:/^[A-Za-z0-9_\-]+$/', ReglasOrganizacion::unico('sucursales', 'codigo', is_string($actual) ? $actual : null)],
             'nombre' => [$req, 'string', 'max:150'],
+            'prefijo_contrato' => ['sometimes', 'nullable', 'string', 'regex:/^[A-Z]{3}$/', ReglasOrganizacion::unico('sucursales', 'prefijo_contrato', is_string($actual) ? $actual : null)],
             'region' => ['sometimes', 'nullable', 'uuid', ReglasOrganizacion::existe('regiones')],
             'zona' => ['sometimes', 'nullable', 'uuid', ReglasOrganizacion::existe('zonas')],
             'direccion' => ['sometimes', 'array'],
@@ -53,7 +54,7 @@ final class SolicitudSucursal extends FormRequest
         $v = $this->validated();
         $d = [];
 
-        foreach (['codigo', 'nombre', 'telefono', 'zona_horaria', 'latitud', 'longitud', 'limite_efectivo', 'limite_desembolso_diario'] as $c) {
+        foreach (['codigo', 'nombre', 'prefijo_contrato', 'telefono', 'zona_horaria', 'latitud', 'longitud', 'limite_efectivo', 'limite_desembolso_diario'] as $c) {
             if (array_key_exists($c, $v)) {
                 $d[$c] = $v[$c];
             }

@@ -39,7 +39,14 @@ final class PublicarEventoOutbox implements ShouldQueue
             Context::add('id_correlacion', $this->evento->idCorrelacion);
         }
 
-        $entregar = fn () => Event::dispatch($this->evento->tipo, [$this->evento]);
+        // Contrato de consumo: los escuchas auto-descubiertos declaran handle(EventoOutbox $evento)
+        // y filtran por $evento->tipo (p. ej. 'pagos.pago_aplicado'). Se despacha el objeto (no el
+        // nombre) para que el auto-descubrimiento de Laravel los registre; además se emite por
+        // nombre para quien use Event::listen('<dominio>.<hecho>'). Consumidores idempotentes.
+        $entregar = function (): void {
+            Event::dispatch($this->evento);
+            Event::dispatch($this->evento->tipo, [$this->evento]);
+        };
 
         if ($this->evento->empresaId !== null) {
             $contexto->ejecutarEn($this->evento->empresaId, $entregar);

@@ -24,6 +24,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $region_id
  * @property int|null $zona_id
  * @property string $codigo
+ * @property string|null $prefijo_contrato
  * @property string $nombre
  * @property string|null $calle
  * @property string|null $numero_exterior
