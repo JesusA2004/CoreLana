@@ -11,20 +11,27 @@ Dominio `app/Dominios/Riesgos`. Migraciones `2026_01_15_*`. API `/api/v1/riesgos
 
 ## Consulta a buró (`ServicioConsultasBuro`)
 
-`POST /consultas-buro` con `Idempotency-Key` y los campos `persona_uuid`, `consentimiento_uuid`, `tipo` (`prospector|informe_completo|score`), `solicitud_credito_uuid?`, `proveedor?` y `forzar?`. Todo ocurre en una sola transacción:
+`POST /consultas-buro` con `Idempotency-Key` y los campos `persona_uuid`, `consentimiento_uuid`, `tipo` (`prospector|informe_completo|score`), `solicitud_credito_uuid?`, `proveedor?` y `forzar?`.
 
-1. **Consentimiento obligatorio (falla cerrado)**. Debe ser de la misma persona y de tipo `consulta_buro`, no estar revocado y tener `otorgado_en` ≤ momento de la consulta. Además debe estar vigente: `otorgado_en + 1095 días` (`riesgos.buro.vigencia_consentimiento_dias`). La tabla de Personas no tiene vencimiento propio. Códigos de error: `riesgos.consentimiento_invalido`, `riesgos.consentimiento_revocado`, `riesgos.consentimiento_posterior` y `riesgos.consentimiento_vencido`.
-2. Se bloquea la fila de la configuración activa con `lockForUpdate`.
-3. **Ventana de reutilización** (`ventana_reutilizacion_dias`, 30 por defecto). Si la persona tiene una consulta `exitosa` o `sin_hit` del mismo ambiente que cubra el tipo pedido, se devuelve esa con `reutilizada=true` y HTTP 200. El informe completo cubre todos los tipos y el prospector cubre al score. La reutilización se audita. Con `forzar=true` se consulta de nuevo; requiere además `riesgos.consulta.forzar`.
-4. **Límite diario** por configuración (`limite_consultas_dia`), contado en la zona horaria de la empresa. Al superarlo responde 429 `riesgos.limite_diario_excedido`.
-5. Se genera el folio `BUR########` y se llama al adaptador.
-6. La respuesta cruda se cifra con `Crypt` (APP_KEY) y se guarda en `empresas/{uuid}/buro/AAAA/MM/{consulta_uuid}.enc`, junto con el SHA-256 del contenido en claro.
-7. Se escribe la fila inmutable con el resumen normalizado: score, cuentas abiertas, saldo total, peor atraso, MOP máximo, consultas en 6 meses, códigos de alerta y hit PLD.
-8. Se registra la auditoría, que no incluye PII, credenciales ni datos del reporte, y el evento outbox `riesgos.consulta_buro_realizada`.
+El proceso tiene tres fases. **El proveedor nunca se llama dentro de una transacción** (ADR 0006): si se intenta, el servicio lanza `LogicException`.
 
-Una falla del proveedor (timeout, 5xx, formato inválido) no lanza excepción. La consulta queda `fallida` con `codigo_error` y costo 0.
+1. **`preparar()`, transacción corta.** La abre `Idempotencia` junto con la clave. Pasos:
+   - **Consentimiento obligatorio (falla cerrado)**: misma persona, tipo `consulta_buro`, no revocado, `otorgado_en` ≤ momento de la consulta y vigente (`otorgado_en + 1095 días`, `riesgos.buro.vigencia_consentimiento_dias`). Códigos: `riesgos.consentimiento_invalido`, `riesgos.consentimiento_revocado`, `riesgos.consentimiento_posterior` y `riesgos.consentimiento_vencido`.
+   - Bloqueo breve de la configuración.
+   - **Ventana de reutilización** (30 días por defecto). Devuelve la consulta `exitosa` o `sin_hit` que cubra el tipo pedido, con `reutilizada=true` y HTTP 200. Con `forzar=true` se consulta de nuevo; requiere `riesgos.consulta.forzar`.
+   - **Límite diario** por configuración, contado en la zona horaria de la empresa. Al superarlo responde 429 `riesgos.limite_diario_excedido`.
+   - Folio `BUR########`, fila en estado `pendiente` y auditoría `riesgos.consulta.solicitada`.
+2. **Llamada HTTP**, fuera de toda transacción y sin locks retenidos.
+3. **Conclusión, transacción corta.** Se bloquea la fila. Si sigue `pendiente`:
+   - la respuesta cruda se guarda cifrada en `empresas/{uuid}/buro/AAAA/MM/{consulta_uuid}.enc` con su SHA-256;
+   - se escriben el resumen y el estado final (`exitosa`, `sin_hit` o `fallida`);
+   - se registran la auditoría y el evento `riesgos.consulta_buro_realizada`.
 
-La llamada HTTP se hace dentro de la transacción. Esto es aceptable por el bajo volumen de consultas y garantiza que la consulta, su archivo y la clave de idempotencia se confirmen o reviertan juntos. Las consultas de una misma configuración se serializan.
+   Si otro intento ya la concluyó, este resultado se descarta.
+
+La fila solo cambia mientras está `pendiente` (trigger `riesgos_consultas_buro_transicion`); después es inmutable. Una falla del proveedor deja la consulta `fallida` con costo 0.
+
+**Idempotencia**. La clave guarda solo `consulta_uuid` y `reutilizada`; el estado se lee siempre de la base. Si la consulta ya concluyó, repetir la clave devuelve 200 sin llamar al proveedor. Si sigue en curso, responde 202 con `estado=pendiente`. Si la pendiente venció (más de 5 minutos, `riesgos.buro.minutos_pendiente_vencida`, típicamente porque el proceso cayó), se reclama (`intentos+1`, auditoría `riesgos.consulta.reintentada`) y se llama una sola vez.
 
 Descarga del reporte completo: `GET /consultas-buro/{uuid}/reporte`. Usa el permiso `riesgos.consulta.descargar_reporte`, que es distinto de `riesgos.consulta.ver`. La descarga se audita y verifica el hash. Si el archivo fue alterado responde 409 `riesgos.reporte_corrupto`.
 

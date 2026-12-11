@@ -17,7 +17,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Consulta a buró (inmutable: trigger corelana_prohibir_modificacion). Resumen normalizado en
+ * Consulta a buró: nace pendiente y concluye una sola vez (trigger riesgos_consultas_buro_transicion). Resumen normalizado en
  * columnas; la respuesta cruda está cifrada en almacenamiento (reporte_ruta + reporte_sha256).
  *
  * @property int $id
@@ -33,6 +33,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $consentimiento_id
  * @property int $solicitada_por
  * @property bool $forzada
+ * @property int $intentos
+ * @property CarbonInterface|null $intento_iniciado_en
  * @property EstadoConsultaBuro $estado
  * @property string|null $codigo_error
  * @property string|null $mensaje_error
@@ -79,6 +81,7 @@ class ConsultaBuro extends Model
             'saldo_total' => CastDecimal::class.':2',
             'costo' => CastDecimal::class.':2',
             'solicitada_en' => 'datetime',
+            'intento_iniciado_en' => 'datetime',
             'respondida_en' => 'datetime',
         ];
     }
@@ -98,6 +101,6 @@ class ConsultaBuro extends Model
     /** Exitosa o sin hit: sirve para evaluar y reutilizar. */
     public function esValida(): bool
     {
-        return $this->estado !== EstadoConsultaBuro::Fallida;
+        return in_array($this->estado, [EstadoConsultaBuro::Exitosa, EstadoConsultaBuro::SinHit], true);
     }
 }

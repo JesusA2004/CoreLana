@@ -10,14 +10,12 @@ use App\Dominios\Productos\Modelos\ProductoCrediticio;
 use App\Dominios\Riesgos\Excepciones\ErrorRiesgos;
 use App\Models\User;
 use App\Nucleo\Idempotencia\Idempotencia;
-use App\Nucleo\Idempotencia\ResultadoOperacion;
 use App\Nucleo\Seguridad\AmbitoOperacion;
 use App\Nucleo\Seguridad\Autorizador;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Closure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
@@ -50,33 +48,6 @@ abstract class ControladorRiesgos
         $this->autorizador->verificar($usuario, $permiso, AmbitoOperacion::empresa($this->contexto->idRequerido()));
 
         return $usuario;
-    }
-
-    /**
-     * Operación con Idempotency-Key obligatoria: misma clave y contenido ⇒ misma respuesta sin
-     * re-ejecutar; contenido distinto ⇒ 409. La operación devuelve [respuesta, modelo, estado HTTP].
-     *
-     * @param  array<string, mixed>  $contenido
-     * @param  Closure(): array{0: array<string, mixed>, 1: Model, 2: int}  $operacion
-     */
-    protected function idempotente(Request $request, string $alcance, array $contenido, Closure $operacion): JsonResponse
-    {
-        $clave = (string) $request->header('Idempotency-Key', '');
-        if (trim($clave) === '') {
-            throw new HttpException(428, 'La cabecera Idempotency-Key es obligatoria en esta operación.');
-        }
-        $usuario = $this->usuario($request);
-        $resultado = $this->idempotencia->ejecutar($alcance, $clave, $contenido, function () use ($operacion) {
-            [$respuesta, $modelo, $estado] = $operacion();
-
-            return new ResultadoOperacion(['data' => $respuesta, 'estado_http' => $estado], $modelo->getMorphClass(), (int) $modelo->getKey());
-        }, $usuario->id);
-
-        $respuesta = $resultado->respuesta;
-        $estado = (int) ($respuesta['estado_http'] ?? 201);
-        unset($respuesta['estado_http']);
-
-        return response()->json($respuesta, $resultado->repetida ? 200 : $estado);
     }
 
     protected function porPagina(Request $request): int

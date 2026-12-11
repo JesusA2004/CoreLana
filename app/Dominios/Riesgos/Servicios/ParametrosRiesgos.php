@@ -37,6 +37,21 @@ final class ParametrosRiesgos
         return (int) config('riesgos.buro.espera_reintento_ms', 300);
     }
 
+    /** Minutos tras los cuales una consulta pendiente (proceso caído a media llamada) puede reintentarse. */
+    public static function minutosPendienteVencida(): int
+    {
+        return (int) config('riesgos.buro.minutos_pendiente_vencida', 5);
+    }
+
+    /**
+     * Nivel de transacción "exterior" permitido al llamar al proveedor (0 en operación; las pruebas con
+     * RefreshDatabase lo fijan en 1). Llamar al proveedor dentro de una transacción viola ADR 0006.
+     */
+    public static function nivelTransaccionBase(): int
+    {
+        return (int) config('riesgos.buro.nivel_transaccion_base', 0);
+    }
+
     public static function disco(): string
     {
         return (string) config('riesgos.buro.disco', config('documentos.disco', 'local'));

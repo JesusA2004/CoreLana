@@ -11,7 +11,8 @@ use Illuminate\Support\Facades\Schema;
  * - proveedores_buro: catálogo de PLATAFORMA (sin empresa_id) con los hosts permitidos por proveedor
  *   (allowlist anti-SSRF: una empresa nunca puede apuntar las credenciales a una URL arbitraria).
  * - configuraciones_buro_empresa: credenciales cifradas (cast encrypted:array) por empresa/proveedor/ambiente.
- * - consultas_buro: inmutables. Resumen normalizado en columnas; la respuesta cruda del proveedor vive
+ * - consultas_buro: nacen 'pendiente' (tx corta) y pasan UNA vez a su estado final tras la llamada al
+ *   proveedor, que ocurre FUERA de toda transacción (ADR 0006); después son inmutables (trigger). Resumen normalizado en columnas; la respuesta cruda del proveedor vive
  *   CIFRADA en el almacenamiento (empresas/{uuid}/buro/...) con su SHA-256, nunca en JSON en claro.
  */
 return new class extends Migration
@@ -99,7 +100,9 @@ return new class extends Migration
                 ->comment('Consentimiento consulta_buro vigente y otorgado ANTES de la consulta (obligatorio)');
             $table->foreignId('solicitada_por')->constrained('users')->restrictOnDelete();
             $table->boolean('forzada')->default(false)->comment('Se omitió la ventana de reutilización (permiso riesgos.consulta.forzar)');
-            $table->string('estado', 12)->comment('exitosa | sin_hit | fallida');
+            $table->string('estado', 12)->default('pendiente')->comment('pendiente | exitosa | sin_hit | fallida');
+            $table->unsignedSmallInteger('intentos')->default(1)->comment('Llamadas al proveedor (reintento de pendiente vencida)');
+            $table->timestampTz('intento_iniciado_en')->nullable()->comment('Inicio del último intento: una pendiente más antigua que N minutos se puede reintentar');
             $table->string('codigo_error', 40)->nullable();
             $table->string('mensaje_error', 300)->nullable()->comment('Sin PII ni cuerpo del proveedor');
             $table->string('folio_proveedor', 80)->nullable();
@@ -130,16 +133,37 @@ return new class extends Migration
             $table->index(['empresa_id', 'solicitud_credito_id']);
         });
         DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_tipo_chk CHECK (tipo IN ('prospector','informe_completo','score'))");
-        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_estado_chk CHECK (estado IN ('exitosa','sin_hit','fallida'))");
+        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_estado_chk CHECK (estado IN ('pendiente','exitosa','sin_hit','fallida'))");
         DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_error_chk CHECK ((estado = 'fallida') = (codigo_error IS NOT NULL))");
         DB::statement('ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_reporte_chk CHECK ((reporte_ruta IS NULL) = (reporte_sha256 IS NULL))');
         DB::statement('ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_score_chk CHECK (score IS NULL OR score BETWEEN 0 AND 1000)');
-        DB::statement('CREATE TRIGGER consultas_buro_inmutable BEFORE UPDATE OR DELETE ON consultas_buro FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
+        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_respuesta_chk CHECK ((estado = 'pendiente') = (respondida_en IS NULL))");
+        DB::statement("CREATE INDEX consultas_buro_pendientes ON consultas_buro (empresa_id, intento_iniciado_en) WHERE estado = 'pendiente'");
+        // Solo se actualiza mientras está pendiente (reintento o resultado) y sin cambiar su identidad; nunca se borra.
+        DB::unprepared(<<<'SQL'
+            CREATE OR REPLACE FUNCTION riesgos_consultas_buro_transicion() RETURNS trigger AS $$
+            BEGIN
+                IF TG_OP = 'DELETE' THEN
+                    RAISE EXCEPTION 'consultas_buro no se borra' USING ERRCODE = 'check_violation';
+                END IF;
+                IF OLD.estado <> 'pendiente' THEN
+                    RAISE EXCEPTION 'consulta de buró % concluida: inmutable', OLD.folio USING ERRCODE = 'check_violation';
+                END IF;
+                IF NEW.uuid <> OLD.uuid OR NEW.empresa_id <> OLD.empresa_id OR NEW.folio <> OLD.folio OR NEW.persona_id <> OLD.persona_id
+                   OR NEW.consentimiento_id <> OLD.consentimiento_id OR NEW.tipo <> OLD.tipo OR NEW.solicitada_en <> OLD.solicitada_en THEN
+                    RAISE EXCEPTION 'No se puede cambiar la identidad de la consulta de buró' USING ERRCODE = 'check_violation';
+                END IF;
+                RETURN NEW;
+            END $$ LANGUAGE plpgsql;
+            CREATE TRIGGER consultas_buro_transicion BEFORE UPDATE OR DELETE ON consultas_buro
+                FOR EACH ROW EXECUTE FUNCTION riesgos_consultas_buro_transicion();
+        SQL);
     }
 
     public function down(): void
     {
         Schema::dropIfExists('consultas_buro');
+        DB::unprepared('DROP FUNCTION IF EXISTS riesgos_consultas_buro_transicion()');
         Schema::dropIfExists('configuraciones_buro_empresa');
         Schema::dropIfExists('proveedores_buro');
     }

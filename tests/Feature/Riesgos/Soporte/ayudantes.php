@@ -12,6 +12,7 @@ use App\Dominios\Riesgos\Permisos;
 use App\Models\User;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /*
@@ -24,6 +25,8 @@ if (! function_exists('riesgosEmpresa')) {
     {
         $empresa ??= Empresa::factory()->create();
         app(ContextoEmpresa::class)->establecer($empresa->id);
+        // RefreshDatabase envuelve cada prueba en una transacción: ese es el nivel "exterior".
+        config()->set('riesgos.buro.nivel_transaccion_base', DB::transactionLevel());
 
         return $empresa;
     }

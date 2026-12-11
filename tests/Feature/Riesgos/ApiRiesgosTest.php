@@ -1,9 +1,15 @@
 <?php
 
+use App\Dominios\Riesgos\Enums\TipoConsultaBuro;
+use App\Dominios\Riesgos\Modelos\CatalogoProveedorBuro;
 use App\Dominios\Riesgos\Modelos\ConfiguracionBuroEmpresa;
 use App\Dominios\Riesgos\Modelos\ConsultaBuro;
 use App\Dominios\Riesgos\Permisos;
+use App\Dominios\Riesgos\Servicios\ServicioConsultasBuro;
 use App\Models\User;
+use App\Nucleo\Idempotencia\Idempotencia;
+use App\Nucleo\Idempotencia\ResultadoOperacion;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
@@ -193,4 +199,84 @@ it('cada acción exige su permiso', function () {
         $this->withHeaders($h + ['Idempotency-Key' => 'p'])->json($metodo, $ruta, [])->assertForbidden();
     }
     expect(User::count())->toBeGreaterThan(1);
+});
+
+function configBuroHttp(): ConfiguracionBuroEmpresa
+{
+    return ConfiguracionBuroEmpresa::create([
+        'proveedor_buro_id' => CatalogoProveedorBuro::query()->where('clave', 'buro_de_credito')->value('id'),
+        'ambiente' => 'sandbox',
+        'endpoint_base' => 'https://apigateway.burodecredito.com.mx',
+        'credenciales_cifradas' => ['api_key' => 'k', 'usuario' => 'u', 'contrasena' => 'c'],
+        'limite_consultas_dia' => 100,
+        'costo_consulta' => '20.00',
+        'ventana_reutilizacion_dias' => 30,
+    ]);
+}
+
+it('ADR 0006: el proveedor se llama fuera de transacción; un timeout deja la consulta fallida sin locks retenidos', function () {
+    configBuroHttp();
+    $c = consentimientoBuro($this->persona);
+    $base = DB::transactionLevel();
+    $observado = [];
+    Http::fake(function () use (&$observado) {
+        $observado[] = [
+            'nivel' => DB::transactionLevel(),
+            'pendiente' => ConsultaBuro::query()->where('estado', 'pendiente')->count(),
+            // Ningún lock de fila tomado por esta sesión mientras se espera al proveedor.
+            'locks' => (int) DB::selectOne("SELECT count(*) AS n FROM pg_locks WHERE pid = pg_backend_pid() AND locktype = 'tuple'")->n,
+        ];
+        throw new ConnectionException('cURL error 28: timed out');
+    });
+
+    $r = $this->withHeaders($this->h + ['Idempotency-Key' => 'to'])->postJson('/api/v1/riesgos/consultas-buro', cuerpoConsulta($this->persona, $c))
+        ->assertCreated()->assertJsonPath('data.estado', 'fallida')->assertJsonPath('data.codigo_error', 'timeout');
+
+    expect($observado)->toHaveCount(3)
+        ->and(collect($observado)->pluck('nivel')->unique()->all())->toBe([$base])
+        ->and(collect($observado)->pluck('pendiente')->unique()->all())->toBe([1])
+        ->and(collect($observado)->pluck('locks')->unique()->all())->toBe([0])
+        ->and($r->json('data.costo'))->toBe('0.00');
+
+    // Repetir la misma clave devuelve el resultado sin volver a llamar.
+    $this->withHeaders($this->h + ['Idempotency-Key' => 'to'])->postJson('/api/v1/riesgos/consultas-buro', cuerpoConsulta($this->persona, $c))
+        ->assertOk()->assertJsonPath('data.estado', 'fallida');
+    Http::assertSentCount(0); // las excepciones de conexión no cuentan como enviadas
+    expect($observado)->toHaveCount(3)->and(ConsultaBuro::count())->toBe(1);
+});
+
+it('la misma clave con la consulta en curso responde 202 sin llamar dos veces; vencida se reintenta una sola vez', function () {
+    configBuroHttp();
+    $c = consentimientoBuro($this->persona);
+    Http::fake(['apigateway.burodecredito.com.mx/*' => Http::response(['respuesta' => ['persona' => ['scoreBuroCredito' => [['valorScore' => 640]], 'cuentas' => []]]])]);
+    $cuerpo = cuerpoConsulta($this->persona, $c);
+
+    // Simula un proceso que registró la fase 1 y cayó antes de llamar al proveedor.
+    app(Idempotencia::class)->ejecutar('riesgos.consulta_buro', 'en-curso', $cuerpo, function () use ($c) {
+        $r = app(ServicioConsultasBuro::class)->preparar($this->persona, $c->id, TipoConsultaBuro::InformeCompleto, $this->analista);
+
+        return new ResultadoOperacion(['consulta_uuid' => $r->consulta->uuid, 'reutilizada' => false], 'consulta_buro', $r->consulta->id);
+    }, $this->analista->id);
+
+    $this->withHeaders($this->h + ['Idempotency-Key' => 'en-curso'])->postJson('/api/v1/riesgos/consultas-buro', $cuerpo)
+        ->assertStatus(202)->assertJsonPath('data.estado', 'pendiente');
+    Http::assertSentCount(0);
+
+    $this->travel(6)->minutes();
+    $this->withHeaders($this->h + ['Idempotency-Key' => 'en-curso'])->postJson('/api/v1/riesgos/consultas-buro', $cuerpo)
+        ->assertOk()->assertJsonPath('data.estado', 'exitosa')->assertJsonPath('data.resumen.score', 640);
+    $this->withHeaders($this->h + ['Idempotency-Key' => 'en-curso'])->postJson('/api/v1/riesgos/consultas-buro', $cuerpo)->assertOk();
+
+    Http::assertSentCount(1);
+    expect(ConsultaBuro::count())->toBe(1)->and(ConsultaBuro::query()->first()->intentos)->toBe(2)
+        ->and(DB::table('bitacoras_auditoria')->where('accion', 'riesgos.consulta.reintentada')->count())->toBe(1);
+});
+
+it('el servicio rehúsa llamar al proveedor dentro de una transacción', function () {
+    configurarSimulador();
+    $c = consentimientoBuro($this->persona);
+    $svc = app(ServicioConsultasBuro::class);
+
+    expect(fn () => DB::transaction(fn () => $svc->consultar($this->persona, $c->id, TipoConsultaBuro::Score, $this->analista)))
+        ->toThrow(LogicException::class);
 });

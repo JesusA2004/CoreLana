@@ -13,13 +13,16 @@ use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\AlmacenReporteBuro;
 use App\Dominios\Riesgos\Servicios\ServicioConsultasBuro;
 use App\Nucleo\Auditoria\Auditoria;
+use App\Nucleo\Idempotencia\ResultadoOperacion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\Rule;
+use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * Consultas a buró: solicitar (Idempotency-Key, consentimiento obligatorio), ver resumen y
+ * Consultas a buró: solicitar (Idempotency-Key, consentimiento obligatorio; el proveedor se llama fuera
+ * de transacción, ADR 0006), ver resumen y
  * descargar el reporte completo (permiso aparte y auditado).
  */
 final class ConsultasBuroControlador extends ControladorRiesgos
@@ -72,12 +75,34 @@ final class ConsultasBuroControlador extends ControladorRiesgos
         $consentimiento = $this->porUuid(Consentimiento::class, $datos['consentimiento_uuid'], 'consentimiento');
         $solicitudId = $this->idSolicitud($datos['solicitud_credito_uuid'] ?? null);
 
-        return $this->idempotente($request, 'riesgos.consulta_buro', $datos, function () use ($servicio, $persona, $consentimiento, $datos, $usuario, $solicitudId, $forzar) {
-            $r = $servicio->consultar($persona, $consentimiento->id, TipoConsultaBuro::from($datos['tipo']), $usuario, $solicitudId, $datos['proveedor'] ?? null, $forzar);
-            $r->consulta->loadMissing(['persona', 'proveedor']);
+        $clave = (string) $request->header('Idempotency-Key', '');
+        if (trim($clave) === '') {
+            throw new HttpException(428, 'La cabecera Idempotency-Key es obligatoria en esta operación.');
+        }
 
-            return [Presentador::consulta($r->consulta, true, $r->reutilizada), $r->consulta, $r->reutilizada ? 200 : 201];
-        });
+        // Fase 1 (tx corta junto con la clave): consulta pendiente o reutilizada. La respuesta guardada
+        // solo identifica la consulta; el estado se lee siempre de la base.
+        $registro = $this->idempotencia->ejecutar('riesgos.consulta_buro', $clave, $datos, function () use ($servicio, $persona, $consentimiento, $datos, $usuario, $solicitudId, $forzar) {
+            $r = $servicio->preparar($persona, $consentimiento->id, TipoConsultaBuro::from($datos['tipo']), $usuario, $solicitudId, $datos['proveedor'] ?? null, $forzar);
+
+            return new ResultadoOperacion(['consulta_uuid' => $r->consulta->uuid, 'reutilizada' => $r->reutilizada], $r->consulta->getMorphClass(), $r->consulta->id);
+        }, $usuario->id);
+
+        $reutilizada = (bool) ($registro->respuesta['reutilizada'] ?? false);
+        $consulta = $this->buscar((string) $registro->respuesta['consulta_uuid']);
+
+        // Fases 2 y 3 fuera de transacción. Una repetición con la clave mientras otra llamada sigue en
+        // curso responde 202 sin volver a llamar al proveedor; una pendiente vencida se reintenta.
+        if ($consulta->estado === EstadoConsultaBuro::Pendiente) {
+            if (! $registro->repetida || $servicio->reclamarVencida($consulta)) {
+                $consulta = $servicio->ejecutar($consulta);
+            } else {
+                return response()->json(['data' => Presentador::consulta($consulta, true, $reutilizada)], 202);
+            }
+        }
+        $consulta->loadMissing(['persona', 'proveedor']);
+
+        return response()->json(['data' => Presentador::consulta($consulta, true, $reutilizada)], $registro->repetida || $reutilizada ? 200 : 201);
     }
 
     public function reporte(Request $request, string $consulta, AlmacenReporteBuro $almacen, Auditoria $auditoria): Response

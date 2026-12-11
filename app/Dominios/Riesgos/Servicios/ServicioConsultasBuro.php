@@ -7,6 +7,7 @@ namespace App\Dominios\Riesgos\Servicios;
 use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Personas\Modelos\Domicilio;
 use App\Dominios\Personas\Modelos\Persona;
+use App\Dominios\Riesgos\Datos\RespuestaBuro;
 use App\Dominios\Riesgos\Datos\ResultadoConsultaBuro;
 use App\Dominios\Riesgos\Datos\SolicitudConsultaBuro;
 use App\Dominios\Riesgos\Enums\EstadoConsultaBuro;
@@ -23,21 +24,25 @@ use App\Nucleo\Outbox\Outbox;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Str;
+use LogicException;
 
 /**
- * Caso de uso "consultar buró".
+ * Caso de uso "consultar buró" en tres fases (ADR 0006: nunca llamar a un proveedor externo dentro
+ * de una transacción):
  *
- * Una sola transacción (la abre Idempotencia en la API):
- *  1. Persona no fusionada y consentimiento consulta_buro válido, vigente y PREVIO (falla cerrado).
- *  2. Bloquea la fila de configuración (serializa el conteo diario de la empresa/proveedor).
- *  3. Ventana de reutilización: si hay una consulta válida de la persona que cubre el tipo pedido dentro
- *     de N días, la devuelve (control de costo) salvo `forzar` (permiso riesgos.consulta.forzar).
- *  4. Límite diario de consultas de la empresa (día en la zona horaria de la empresa) → 429.
- *  5. Folio, llamada al proveedor, respuesta cruda cifrada en almacenamiento, fila inmutable,
- *     auditoría (sin PII ni datos del reporte) y evento outbox riesgos.consulta_buro_realizada.
- * La llamada HTTP ocurre dentro de la transacción: el volumen de consultas a buró es bajo y así la
- * consulta, su archivo y la clave de idempotencia se confirman o revierten juntos.
+ *  1. preparar() — transacción CORTA (en la API la abre Idempotencia junto con la clave):
+ *     persona no fusionada; consentimiento consulta_buro válido, vigente y PREVIO (falla cerrado);
+ *     bloqueo breve de la configuración (serializa el conteo diario); ventana de reutilización
+ *     (devuelve la consulta previa salvo `forzar`); límite diario (429); folio; fila 'pendiente';
+ *     auditoría riesgos.consulta.solicitada.
+ *  2. ejecutar() — llamada HTTP al proveedor FUERA de toda transacción (timeouts y reintentos del
+ *     adaptador). Exige que no haya transacción abierta (LogicException si la hay).
+ *  3. concluir — transacción CORTA: bloquea la fila; si sigue pendiente guarda la respuesta cruda cifrada
+ *     (empresas/{uuid}/buro/...), el resumen normalizado y el estado final; auditoría y outbox
+ *     riesgos.consulta_buro_realizada. Si otro intento ya la concluyó, se descarta este resultado.
+ *
+ * Si el proceso cae entre 1 y 3 la consulta queda pendiente; tras ParametrosRiesgos::minutosPendienteVencida()
+ * reclamarVencida() permite reintentarla (misma Idempotency-Key) sin duplicar la consulta.
  */
 final class ServicioConsultasBuro
 {
@@ -51,7 +56,23 @@ final class ServicioConsultasBuro
         private readonly ContextoEmpresa $contexto,
     ) {}
 
+    /** Atajo para uso interno (fuera de transacción): preparar + ejecutar. */
     public function consultar(
+        Persona $persona,
+        int $consentimientoId,
+        TipoConsultaBuro $tipo,
+        User $usuario,
+        ?int $solicitudCreditoId = null,
+        ?string $proveedorClave = null,
+        bool $forzar = false,
+    ): ResultadoConsultaBuro {
+        $r = $this->preparar($persona, $consentimientoId, $tipo, $usuario, $solicitudCreditoId, $proveedorClave, $forzar);
+
+        return $r->reutilizada ? $r : new ResultadoConsultaBuro($this->ejecutar($r->consulta), false);
+    }
+
+    /** Fase 1 (transacción corta): valida y registra la consulta pendiente, o devuelve la reutilizable. */
+    public function preparar(
         Persona $persona,
         int $consentimientoId,
         TipoConsultaBuro $tipo,
@@ -79,20 +100,8 @@ final class ServicioConsultasBuro
 
             $this->verificarLimiteDiario($config, $momento);
 
-            $uuid = (string) Str::uuid7();
-            $folio = $this->folios->siguiente('consulta_buro', '', 'BUR', 8);
-            $solicitud = $this->solicitud($persona, $tipo, $folio);
-
-            $inicio = hrtime(true);
-            $respuesta = $this->fabrica->para($config)->consultar($solicitud);
-            $duracion = (int) ((hrtime(true) - $inicio) / 1_000_000);
-
-            $reporte = $respuesta->cuerpoCrudo !== null && $respuesta->cuerpoCrudo !== ''
-                ? $this->almacen->guardar($uuid, $respuesta->cuerpoCrudo)
-                : null;
-
             $consulta = new ConsultaBuro([
-                'folio' => $folio,
+                'folio' => $this->folios->siguiente('consulta_buro', '', 'BUR', 8),
                 'persona_id' => $persona->id,
                 'solicitud_credito_id' => $solicitudCreditoId,
                 'proveedor_buro_id' => $config->proveedor_buro_id,
@@ -102,8 +111,90 @@ final class ServicioConsultasBuro
                 'consentimiento_id' => $consentimiento->id,
                 'solicitada_por' => $usuario->id,
                 'forzada' => $forzar,
-                'estado' => $respuesta->estado,
-                'codigo_error' => $respuesta->codigoError,
+                'estado' => EstadoConsultaBuro::Pendiente,
+                'intentos' => 1,
+                'intento_iniciado_en' => $momento,
+                'alertas' => [],
+                'costo' => Decimal::monto(0),
+                'solicitada_en' => $momento,
+            ]);
+            $consulta->save();
+            $consulta->setRelation('proveedor', $config->proveedor);
+
+            $this->auditoria->registrar('riesgos.consulta.solicitada', $consulta, null, [
+                'folio' => $consulta->folio, 'proveedor' => $config->proveedor->clave->value, 'ambiente' => $config->ambiente->value,
+                'tipo' => $tipo->value, 'forzada' => $forzar, 'consentimiento_uuid' => $consentimiento->uuid, 'persona_uuid' => $persona->uuid,
+            ]);
+
+            return new ResultadoConsultaBuro($consulta, false);
+        });
+    }
+
+    /**
+     * Fases 2 y 3: llama al proveedor fuera de transacción y concluye la consulta pendiente.
+     * Devuelve la consulta en su estado final (o la ya concluida por otro intento).
+     */
+    public function ejecutar(ConsultaBuro $pendiente): ConsultaBuro
+    {
+        if (DB::transactionLevel() > ParametrosRiesgos::nivelTransaccionBase()) {
+            throw new LogicException('La consulta al proveedor de buró no puede ejecutarse dentro de una transacción (ADR 0006).');
+        }
+        if ($pendiente->estado !== EstadoConsultaBuro::Pendiente) {
+            return $pendiente;
+        }
+
+        /** @var ConfiguracionBuroEmpresa $config */
+        $config = ConfiguracionBuroEmpresa::query()->with('proveedor')->whereKey($pendiente->configuracion_buro_empresa_id)->firstOrFail();
+        /** @var Persona $persona */
+        $persona = Persona::query()->whereKey($pendiente->persona_id)->firstOrFail();
+
+        $inicio = hrtime(true);
+        try {
+            $respuesta = $this->fabrica->para($config)->consultar($this->solicitud($persona, $pendiente->tipo, $pendiente->folio));
+        } catch (ErrorRiesgos $e) {
+            $respuesta = RespuestaBuro::fallida('configuracion_invalida', $e->getMessage());
+        }
+        $duracion = (int) ((hrtime(true) - $inicio) / 1_000_000);
+
+        return $this->concluir($pendiente, $config, $persona, $respuesta, $duracion);
+    }
+
+    /**
+     * Reclama una consulta pendiente cuyo último intento venció (proceso caído a media llamada) para
+     * reintentarla. Devuelve false si sigue en curso (dentro del plazo) o si ya concluyó.
+     */
+    public function reclamarVencida(ConsultaBuro $consulta): bool
+    {
+        return DB::transaction(function () use ($consulta) {
+            /** @var ConsultaBuro $fila */
+            $fila = ConsultaBuro::query()->whereKey($consulta->id)->lockForUpdate()->firstOrFail();
+            $limite = CarbonImmutable::now()->subMinutes(ParametrosRiesgos::minutosPendienteVencida());
+            if ($fila->estado !== EstadoConsultaBuro::Pendiente || ($fila->intento_iniciado_en !== null && $fila->intento_iniciado_en->greaterThan($limite))) {
+                return false;
+            }
+            $fila->forceFill(['intentos' => $fila->intentos + 1, 'intento_iniciado_en' => CarbonImmutable::now()])->save();
+            $this->auditoria->registrar('riesgos.consulta.reintentada', $fila, null, ['folio' => $fila->folio, 'intento' => $fila->intentos]);
+
+            return true;
+        });
+    }
+
+    private function concluir(ConsultaBuro $pendiente, ConfiguracionBuroEmpresa $config, Persona $persona, RespuestaBuro $respuesta, int $duracion): ConsultaBuro
+    {
+        return DB::transaction(function () use ($pendiente, $config, $persona, $respuesta, $duracion) {
+            /** @var ConsultaBuro $fila */
+            $fila = ConsultaBuro::query()->whereKey($pendiente->id)->lockForUpdate()->firstOrFail();
+            if ($fila->estado !== EstadoConsultaBuro::Pendiente) {
+                return $fila->load(['persona', 'proveedor']); // otro intento ya la concluyó
+            }
+
+            $reporte = $respuesta->cuerpoCrudo !== null && $respuesta->cuerpoCrudo !== ''
+                ? $this->almacen->guardar($fila->uuid, $respuesta->cuerpoCrudo)
+                : null;
+
+            $fila->forceFill([
+                'estado' => $respuesta->estado === EstadoConsultaBuro::Pendiente ? EstadoConsultaBuro::Fallida : $respuesta->estado,
+                'codigo_error' => $respuesta->estado === EstadoConsultaBuro::Fallida ? ($respuesta->codigoError ?? 'desconocido') : null,
                 'mensaje_error' => $respuesta->mensajeError,
                 'folio_proveedor' => $respuesta->folioProveedor,
                 'score' => $respuesta->score,
@@ -121,25 +212,22 @@ final class ServicioConsultasBuro
                 'reporte_tipo_contenido' => $reporte !== null ? $respuesta->tipoContenido : null,
                 'costo' => $respuesta->estado === EstadoConsultaBuro::Fallida ? Decimal::monto(0) : $config->costo_consulta,
                 'duracion_ms' => $duracion,
-                'solicitada_en' => $momento,
                 'respondida_en' => CarbonImmutable::now(),
-            ]);
-            $consulta->uuid = $uuid;
-            $consulta->save();
-            $consulta->setRelation('proveedor', $config->proveedor);
+            ])->save();
+            $fila->setRelation('proveedor', $config->proveedor);
+            $fila->setRelation('persona', $persona);
 
-            $this->auditoria->registrar('riesgos.consulta.realizada', $consulta, null, [
-                'folio' => $folio, 'proveedor' => $config->proveedor->clave->value, 'ambiente' => $config->ambiente->value,
-                'tipo' => $tipo->value, 'estado' => $respuesta->estado->value, 'forzada' => $forzar,
-                'codigo_error' => $respuesta->codigoError, 'consentimiento_uuid' => $consentimiento->uuid,
-                'persona_uuid' => $persona->uuid, 'reporte_sha256' => $reporte['sha256'] ?? null,
+            $this->auditoria->registrar('riesgos.consulta.realizada', $fila, ['estado' => 'pendiente'], [
+                'folio' => $fila->folio, 'proveedor' => $config->proveedor->clave->value, 'tipo' => $fila->tipo->value,
+                'estado' => $fila->estado->value, 'codigo_error' => $fila->codigo_error, 'intentos' => $fila->intentos,
+                'reporte_sha256' => $reporte['sha256'] ?? null,
             ]);
-            $this->outbox->registrar('riesgos.consulta_buro_realizada', 'consulta_buro', $consulta->id, [
-                'consulta_uuid' => $consulta->uuid, 'folio' => $folio, 'persona_uuid' => $persona->uuid,
-                'estado' => $respuesta->estado->value, 'tipo' => $tipo->value, 'costo' => (string) $consulta->costo,
+            $this->outbox->registrar('riesgos.consulta_buro_realizada', 'consulta_buro', $fila->id, [
+                'consulta_uuid' => $fila->uuid, 'folio' => $fila->folio, 'persona_uuid' => $persona->uuid,
+                'estado' => $fila->estado->value, 'tipo' => $fila->tipo->value, 'costo' => (string) $fila->costo,
             ]);
 
-            return new ResultadoConsultaBuro($consulta, false);
+            return $fila;
         });
     }
 

@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Dominios\Gastos\Servicios\FuenteGastosConciliables;
 use App\Dominios\Seguridad\Servicios\AutorizadorCoreLana;
+use App\Dominios\Tesoreria\Contratos\FuenteOperacionesConciliables;
 use App\Models\User;
 use App\Nucleo\Seguridad\Autorizador;
 use App\Nucleo\Tenancy\ContextoEmpresa;
@@ -27,6 +29,10 @@ class AppServiceProvider extends ServiceProvider
 
         // Autorización de negocio (dominio Seguridad).
         $this->app->scoped(Autorizador::class, AutorizadorCoreLana::class);
+
+        // Integraciones entre dominios (contratos con etiqueta). Tesorería ya incluye sus propias
+        // fuentes; aquí se registran las de OTROS dominios (Pagos, Caja, Desembolsos… al integrarse).
+        $this->app->tag([FuenteGastosConciliables::class], FuenteOperacionesConciliables::ETIQUETA);
     }
 
     /**

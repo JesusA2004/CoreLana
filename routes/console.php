@@ -77,6 +77,9 @@ Schedule::command('corelana:people:sincronizar --todas')->hourly()->withoutOverl
 // Riesgos: alertas tempranas de cartera y garantías cruzadas.
 Schedule::command('corelana:riesgos:alertas --todas')->dailyAt('05:00')->withoutOverlapping()->onOneServer();
 
+// Gastos: borradores de gastos recurrentes (idempotente por plantilla y periodo).
+Schedule::command('corelana:gastos:generar-recurrentes')->dailyAt('05:00')->withoutOverlapping()->onOneServer();
+
 // Comunicaciones: recordatorios programados (idempotentes por ocurrencia) y reintento de envíos diferidos.
 Schedule::command('corelana:recordatorios:ejecutar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:notificaciones:despachar-pendientes')->everyTenMinutes()->withoutOverlapping()->onOneServer();

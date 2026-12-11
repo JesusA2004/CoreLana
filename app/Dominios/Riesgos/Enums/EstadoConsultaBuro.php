@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace App\Dominios\Riesgos\Enums;
 
 /**
- * Resultado de una consulta a buró (la fila nace en su estado final: es inmutable).
+ * Estado de una consulta a buró: pendiente -> exitosa | sin_hit | fallida (una sola vez; luego inmutable).
  */
 enum EstadoConsultaBuro: string
 {
+    case Pendiente = 'pendiente';
     case Exitosa = 'exitosa';
     case SinHit = 'sin_hit';
     case Fallida = 'fallida';
