@@ -42,6 +42,12 @@ final class ErroresApi
 
     public static function desdeExcepcion(Throwable $e): ?JsonResponse
     {
+        // Laravel convierte AuthorizationException en AccessDeniedHttpException antes de los callbacks
+        // de render: se recupera la original para conservar el código de motivo del Autorizador.
+        if ($e instanceof HttpExceptionInterface && $e->getPrevious() instanceof AuthorizationException) {
+            $e = $e->getPrevious();
+        }
+
         return match (true) {
             $e instanceof ValidationException => self::validacion($e),
             $e instanceof AutorizacionDenegada => self::respuesta(403, $e->motivo, $e->getMessage()),

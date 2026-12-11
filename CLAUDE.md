@@ -53,6 +53,7 @@ Cada tabla tiene UN dominio dueño. Solo el dueño crea/edita su migración. Par
 | 2026_01_19_* | Gastos (egresos/OPEX) | categorias_gasto (con clasificación KPI/OPEX), gastos, autorizaciones de gasto, comprobantes; aplicación en caja vía ServicioCaja |
 | 2026_01_20_* | Fondeo y grupos | fuentes_fondeo (fondeadores/fondos), lineas_fondeo, pasivos de fondeo; grupos_solidarios, integrantes_grupo (día/hora de reunión, ciclo) |
 | 2026_01_21_* | Regulatorio | reportes regulatorios (buró mensual, CONDUSEF REUNE/REDECO, PLD/UIF) como layouts generados desde cortes |
+| 2026_01_22_* | Impresión | plantillas_ticket, recursos_ticket, versiones de plantilla |
 
 ## Paridad con Lendus (obligatoria)
 CoreLana reemplaza a Lendus. `docs/analisis-lendus-reportes.md` contiene el diccionario de las 286 columnas de sus exportaciones (Colocación, Ingresos Cobranza, Analítico de Saldos, Gastos, Empleados), las reglas de negocio detectadas y los **requisitos de datos por dominio (sección F)**: todo agente de Créditos, Desembolsos, Pagos, Cobranza, Gastos y Reportes debe leerla y cubrir esos campos desde su migración original.

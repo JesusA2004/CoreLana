@@ -58,7 +58,7 @@ final class VisitasControlador extends ControladorDominioRutas
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (VisitaCampo $v) => P::visita($v))->all(),
+            'data' => P::lista($pagina->items(), fn (VisitaCampo $v) => P::visita($v)),
             'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
         ]);
     }

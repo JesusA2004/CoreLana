@@ -8,10 +8,10 @@ use App\Dominios\Tesoreria\Modelos\Fondeo;
 use App\Dominios\Tesoreria\Modelos\Remesa;
 use App\Dominios\Tesoreria\Modelos\TrasladoTesoreria;
 use App\Dominios\Tesoreria\Servicios\ServicioTraslados;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 
 /**
  * Acciones comunes de fondeos y remesas. Toda acción que cambia estado exige Idempotency-Key;
@@ -21,7 +21,7 @@ abstract class TrasladosControlador extends ControladorTesoreria
 {
     abstract protected function tipo(): TipoTraslado;
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
         $this->autorizar($request, $this->tipo()->permiso('ver'));
         $f = $request->validate([
@@ -34,7 +34,11 @@ abstract class TrasladosControlador extends ControladorTesoreria
             ->orderByDesc('id')
             ->cursorPaginate((int) ($f['por_pagina'] ?? 50));
 
-        return TrasladoRecurso::collection($pagina);
+        // uuid de cuentas y sucursales precargados en lote (sin N+1).
+        return PrecargaUuids::durante($pagina->items(), [
+            'cuenta_bancaria_origen_id' => 'cuentas_bancarias', 'destino_cuenta_bancaria_id' => 'cuentas_bancarias',
+            'origen_sucursal_id' => 'sucursales', 'destino_sucursal_id' => 'sucursales',
+        ], fn () => TrasladoRecurso::collection($pagina)->response($request));
     }
 
     public function show(Request $request, string $traslado): TrasladoRecurso

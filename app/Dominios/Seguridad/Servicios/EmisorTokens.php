@@ -10,6 +10,7 @@ use App\Dominios\Organizacion\Modelos\Dispositivo;
 use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Organizacion\Servicios\ServicioConfiguracion;
 use App\Dominios\Organizacion\Servicios\ServicioSuscripcion;
+use App\Dominios\Seguridad\Enums\EstadoSesion;
 use App\Dominios\Seguridad\Excepciones\ExcepcionApi;
 use App\Models\User;
 use App\Nucleo\Auditoria\Auditoria;
@@ -36,6 +37,7 @@ final class EmisorTokens
         private readonly ServicioConfiguracion $configuracion,
         private readonly ServicioSuscripcion $suscripcion,
         private readonly Auditoria $auditoria,
+        private readonly ServicioSesiones $sesiones,
     ) {}
 
     /**
@@ -136,7 +138,10 @@ final class EmisorTokens
             'version_app' => $versionApp ?? $dispositivo->version_app,
         ])->save();
 
-        $usuario->tokensPersonales()->where('dispositivo_id', $dispositivo->id)->where('empresa_id', $empresa->id)->delete();
+        $anteriores = $usuario->tokensPersonales()->where('dispositivo_id', $dispositivo->id)->where('empresa_id', $empresa->id);
+        $this->sesiones->marcar((clone $anteriores)->whereNotNull('uuid')->pluck('uuid')->map(fn ($u) => (string) $u)->all(),
+            EstadoSesion::Cerrada, 'reemplazada_por_nuevo_inicio', $usuario->id, $usuario->id);
+        $anteriores->delete();
 
         $dias = $this->configuracion->entero($empresa->id, 'seguridad.token.dias_vigencia', self::DIAS_VIGENCIA_DEFECTO);
         $token = $usuario->createToken(
@@ -149,6 +154,8 @@ final class EmisorTokens
             'empresa_id' => $empresa->id,
             'dispositivo_id' => $dispositivo->id,
         ])->save();
+
+        $this->sesiones->registrarToken($usuario, $token->accessToken, $dispositivo, app()->bound('request') ? request() : null);
 
         DB::table('users')->where('id', $usuario->id)->update(['ultimo_acceso_en' => now()]);
 

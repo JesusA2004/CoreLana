@@ -114,9 +114,12 @@ return new class extends Migration
 
             CREATE TABLE bitacoras_auditoria_default PARTITION OF bitacoras_auditoria DEFAULT;
 
-            CREATE INDEX bitacoras_auditoria_empresa_fecha ON bitacoras_auditoria (empresa_id, creado_en DESC);
-            CREATE INDEX bitacoras_auditoria_recurso ON bitacoras_auditoria (recurso_tipo, recurso_id);
-            CREATE INDEX bitacoras_auditoria_usuario ON bitacoras_auditoria (usuario_id, creado_en DESC);
+            -- Índices de la consulta de auditoría (docs/auditoria.md). Todos empiezan por empresa_id y
+            -- terminan en creado_en para recorrer por cursor (creado_en, id) dentro de cada partición.
+            CREATE INDEX bitacoras_auditoria_empresa_fecha ON bitacoras_auditoria (empresa_id, creado_en DESC, id DESC);
+            CREATE INDEX bitacoras_auditoria_empresa_entidad ON bitacoras_auditoria (empresa_id, recurso_uuid, creado_en DESC) WHERE recurso_uuid IS NOT NULL;
+            CREATE INDEX bitacoras_auditoria_empresa_usuario ON bitacoras_auditoria (empresa_id, usuario_id, creado_en DESC);
+            -- Sin índice por prefijo de acción: medido, el planificador prefiere recorrer (empresa_id, creado_en) con LIMIT.
 
             CREATE TRIGGER bitacoras_auditoria_inmutable
                 BEFORE UPDATE OR DELETE ON bitacoras_auditoria
@@ -142,6 +145,8 @@ return new class extends Migration
             $table->index(['agregado_tipo', 'agregado_id']);
         });
         DB::statement('CREATE INDEX eventos_outbox_pendientes ON eventos_outbox (id) WHERE publicado_en IS NULL');
+        // Retención (config/retencion.php): purga por lotes de lo publicado hace más de N días.
+        DB::statement('CREATE INDEX eventos_outbox_publicados ON eventos_outbox (publicado_en) WHERE publicado_en IS NOT NULL');
 
         Schema::create('eventos_procesados', function (Blueprint $table) {
             $table->string('consumidor', 150);
@@ -149,6 +154,7 @@ return new class extends Migration
             $table->timestampTz('procesado_en')->useCurrent();
 
             $table->primary(['consumidor', 'evento_uuid']);
+            $table->index('procesado_en');
         });
     }
 

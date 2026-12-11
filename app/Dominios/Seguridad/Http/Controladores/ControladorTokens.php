@@ -6,12 +6,14 @@ namespace App\Dominios\Seguridad\Http\Controladores;
 
 use App\Dominios\Organizacion\Modelos\Dispositivo;
 use App\Dominios\Organizacion\Modelos\Empresa;
+use App\Dominios\Seguridad\Enums\EstadoSesion;
 use App\Dominios\Seguridad\Excepciones\ExcepcionApi;
 use App\Dominios\Seguridad\Http\Recursos\RecursoEmpresaResumen;
 use App\Dominios\Seguridad\Http\Solicitudes\SolicitudCambiarEmpresa;
 use App\Dominios\Seguridad\Http\Solicitudes\SolicitudEmitirToken;
 use App\Dominios\Seguridad\Servicios\AccesoEmpresas;
 use App\Dominios\Seguridad\Servicios\EmisorTokens;
+use App\Dominios\Seguridad\Servicios\ServicioSesiones;
 use App\Models\User;
 use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Tenancy\ContextoEmpresa;
@@ -36,6 +38,7 @@ final class ControladorTokens
         private readonly AccesoEmpresas $acceso,
         private readonly Auditoria $auditoria,
         private readonly ContextoEmpresa $contexto,
+        private readonly ServicioSesiones $sesiones,
     ) {}
 
     public function emitir(SolicitudEmitirToken $solicitud): JsonResponse
@@ -78,6 +81,7 @@ final class ControladorTokens
     {
         $token = $this->tokenActual($request);
         $this->auditoria->registrar('seguridad.token.revocado', null, null, null, ['token_uuid' => $token->getAttribute('uuid'), 'motivo' => 'cierre_de_sesion']);
+        $this->sesiones->marcar([(string) $token->getAttribute('uuid')], EstadoSesion::Cerrada, 'cierre_de_sesion', (int) $token->getAttribute('tokenable_id'));
         $token->delete();
 
         return new JsonResponse(null, 204);
@@ -108,6 +112,7 @@ final class ControladorTokens
         }
 
         $resultado = $this->emisor->emitirParaDispositivo($usuario, $empresa, $dispositivoDestino);
+        $this->sesiones->marcar([(string) $token->getAttribute('uuid')], EstadoSesion::Cerrada, 'cambio_de_empresa', $usuario->id);
         $token->delete();
 
         return $this->respuestaToken($resultado, $empresa, $dispositivoDestino, $usuario, 201);

@@ -20,6 +20,7 @@ use App\Dominios\Riesgos\Modelos\EvaluacionRiesgo;
 use App\Dominios\Riesgos\Modelos\ListaControl;
 use App\Dominios\Riesgos\Modelos\PoliticaRiesgo;
 use App\Dominios\Riesgos\Modelos\ReglaPoliticaRiesgo;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Model;
 
@@ -40,7 +41,7 @@ final class Presentador
             return null;
         }
         /** @var class-string<Model> $clase */
-        $uuid = $clase::query()->whereKey($id)->value('uuid');
+        $uuid = PrecargaUuids::uuid((new $clase)->getTable(), $id, fn () => $clase::query()->whereKey($id)->value('uuid'));
 
         return is_string($uuid) ? $uuid : null;
     }

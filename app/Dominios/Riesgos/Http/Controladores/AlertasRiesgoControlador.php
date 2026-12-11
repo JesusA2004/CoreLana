@@ -9,6 +9,7 @@ use App\Dominios\Riesgos\Enums\TipoAlertaRiesgo;
 use App\Dominios\Riesgos\Modelos\AlertaRiesgo;
 use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\GeneradorAlertasRiesgo;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -29,7 +30,7 @@ final class AlertasRiesgoControlador extends ControladorRiesgos
             ->orderByDesc('id')->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (AlertaRiesgo $a) => Presentador::alerta($a))->all(),
+            'data' => PrecargaUuids::lista($pagina->items(), ['persona_id' => 'personas'], fn (AlertaRiesgo $a) => Presentador::alerta($a)),
             'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
         ]);
     }

@@ -40,7 +40,7 @@ final class RutasControlador extends ControladorDominioRutas
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (Ruta $r) => P::ruta($r))->all(),
+            'data' => P::lista($pagina->items(), fn (Ruta $r) => P::ruta($r)),
             'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
         ]);
     }

@@ -54,10 +54,10 @@ use App\Dominios\Productos\Http\Solicitudes\DecimalCadena;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
 use App\Dominios\Productos\Servicios\ConsultaConfiguracionProducto;
 use App\Nucleo\Dinero\Decimal;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use DateTimeImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
 
 /**
@@ -75,7 +75,7 @@ final class SolicitudesControlador extends ControladorOriginacion
 
     private const DETALLE = ['avales.persona', 'garantias', 'estudio', 'visitas', 'evaluaciones.resultadosReglas', 'dictamen', 'contrapropuestas', 'condicionesAprobadas.conceptos', 'contratos'];
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
         $this->autorizar($request, Permisos::SOLICITUD_VER);
         $f = $request->validate([
@@ -108,7 +108,10 @@ final class SolicitudesControlador extends ControladorOriginacion
             ->when(isset($f['promotor']), fn ($q) => $q->where('promotor_usuario_id', $this->idUsuario($f['promotor'], 'promotor')))
             ->orderByDesc('id');
 
-        return SolicitudRecurso::collection($q->cursorPaginate($this->porPagina($request)));
+        $pagina = $q->cursorPaginate($this->porPagina($request));
+
+        // uuid de usuarios precargados en lote (sin N+1); serializa dentro de la precarga.
+        return PrecargaUuids::durante($pagina->items(), ['ejecutivo_usuario_id' => 'users', 'gestor_usuario_id' => 'users', 'analista_usuario_id' => 'users', 'capturado_por' => 'users', 'promotor_usuario_id' => 'users', 'coordinador_usuario_id' => 'users'], fn () => SolicitudRecurso::collection($pagina)->response($request));
     }
 
     public function store(Request $request, CapturarSolicitud $accion): JsonResponse

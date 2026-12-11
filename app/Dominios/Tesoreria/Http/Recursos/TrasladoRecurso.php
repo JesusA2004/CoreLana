@@ -7,6 +7,7 @@ use App\Dominios\Tesoreria\Modelos\CuentaBancaria;
 use App\Dominios\Tesoreria\Modelos\Fondeo;
 use App\Dominios\Tesoreria\Modelos\Remesa;
 use App\Dominios\Tesoreria\Modelos\TrasladoTesoreria;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -18,8 +19,8 @@ final class TrasladoRecurso extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $cuenta = fn (?int $id) => $id !== null ? CuentaBancaria::query()->whereKey($id)->value('uuid') : null;
-        $sucursal = fn (?int $id) => $id !== null ? Sucursal::query()->whereKey($id)->value('uuid') : null;
+        $cuenta = fn (?int $id) => PrecargaUuids::uuid('cuentas_bancarias', $id, fn () => CuentaBancaria::query()->whereKey($id)->value('uuid'));
+        $sucursal = fn (?int $id) => PrecargaUuids::uuid('sucursales', $id, fn () => Sucursal::query()->whereKey($id)->value('uuid'));
         /** @var TrasladoTesoreria $t */
         $t = $this->resource;
 

@@ -54,6 +54,13 @@ final class GastoRecurso extends JsonResource
             'cerrado_en' => $g->cerrado_en?->toIso8601String(),
             'motivo_cierre' => $g->motivo_cierre,
             'periodo_recurrente' => $g->periodo_recurrente,
+            'alcance_atribucion' => $g->alcance_atribucion->value,
+            'atribuido_a' => [
+                'colaborador' => $g->relationLoaded('atribuidoUsuario') && $g->atribuidoUsuario !== null ? ['uuid' => $g->atribuidoUsuario->uuid, 'nombre' => $g->atribuidoUsuario->name] : null,
+                'ruta' => $g->relationLoaded('atribuidoRuta') && $g->atribuidoRuta !== null ? ['uuid' => $g->atribuidoRuta->uuid, 'clave' => $g->atribuidoRuta->clave, 'nombre' => $g->atribuidoRuta->nombre] : null,
+            ],
+            'prorrateado' => $g->prorrateado,
+            'prorrateo' => $g->relationLoaded('prorrateos') ? ProrrateoGastoRecurso::collection($g->prorrateos)->resolve($request) : null,
         ];
     }
 }

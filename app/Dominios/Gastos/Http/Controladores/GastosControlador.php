@@ -7,9 +7,12 @@ namespace App\Dominios\Gastos\Http\Controladores;
 use App\Dominios\Contabilidad\Modelos\CentroCosto;
 use App\Dominios\Gastos\Datos\DatosGasto;
 use App\Dominios\Gastos\Datos\DatosPagoGasto;
+use App\Dominios\Gastos\Datos\DatosProrrateo;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\EstadoGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Dominios\Gastos\Enums\TipoComprobanteGasto;
+use App\Dominios\Gastos\Enums\TipoDestinoProrrateo;
 use App\Dominios\Gastos\Excepciones\ErrorGasto;
 use App\Dominios\Gastos\Http\Recursos\ComprobanteGastoRecurso;
 use App\Dominios\Gastos\Http\Recursos\GastoRecurso;
@@ -18,12 +21,14 @@ use App\Dominios\Gastos\Modelos\CategoriaGasto;
 use App\Dominios\Gastos\Modelos\ComprobanteGasto;
 use App\Dominios\Gastos\Modelos\Gasto;
 use App\Dominios\Gastos\Modelos\HistorialEstadoGasto;
+use App\Dominios\Gastos\Modelos\ProrrateoGasto;
 use App\Dominios\Gastos\Modelos\ProveedorGasto;
 use App\Dominios\Gastos\Permisos;
 use App\Dominios\Gastos\Servicios\ServicioComprobantesGasto;
 use App\Dominios\Gastos\Servicios\ServicioGastos;
 use App\Dominios\Organizacion\Modelos\NodoOperativo;
 use App\Dominios\Organizacion\Modelos\Sucursal;
+use App\Dominios\Rutas\Modelos\Ruta;
 use App\Dominios\Tesoreria\Modelos\CuentaBancaria;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -261,6 +266,14 @@ final class GastosControlador extends ControladorGastos
             'observacion' => ['nullable', 'string', 'max:1000'],
             'justificacion' => ['nullable', 'string', 'max:1000'],
             'moneda' => ['nullable', 'string', 'size:3'],
+            'alcance_atribucion' => ['nullable', Rule::enum(AlcanceAtribucionGasto::class)],
+            'atribuido_usuario' => ['nullable', 'uuid'],
+            'atribuido_ruta' => ['nullable', 'uuid'],
+            'prorrateo' => ['sometimes', 'array', 'max:200'],
+            'prorrateo.*.destino_tipo' => ['required', Rule::enum(TipoDestinoProrrateo::class)],
+            'prorrateo.*.destino' => ['required', 'uuid'],
+            'prorrateo.*.porcentaje' => ['nullable', 'string', 'regex:/^\d{1,3}(\.\d{1,6})?$/'],
+            'prorrateo.*.monto' => ['nullable', ...self::REGLA_MONTO],
         ]);
     }
 
@@ -286,6 +299,18 @@ final class GastosControlador extends ControladorGastos
             'observacion' => $g->observacion,
             'justificacion' => $g->justificacion,
             'moneda' => $g->moneda,
+            'alcance_atribucion' => $g->alcance_atribucion->value,
+            'atribuido_usuario' => $g->atribuido_usuario_id !== null ? User::query()->whereKey($g->atribuido_usuario_id)->value('uuid') : null,
+            'atribuido_ruta' => $g->atribuido_ruta_id !== null ? Ruta::query()->whereKey($g->atribuido_ruta_id)->value('uuid') : null,
+            'prorrateo' => ProrrateoGasto::query()->where('gasto_id', $g->id)->orderBy('id')->get()->map(fn (ProrrateoGasto $p) => [
+                'destino_tipo' => $p->destino_tipo->value,
+                'destino' => match ($p->destino_tipo) {
+                    TipoDestinoProrrateo::Usuario => User::query()->whereKey($p->usuario_id)->value('uuid'),
+                    TipoDestinoProrrateo::Ruta => Ruta::query()->whereKey($p->ruta_id)->value('uuid'),
+                    TipoDestinoProrrateo::Sucursal => Sucursal::query()->whereKey($p->sucursal_id)->value('uuid'),
+                },
+                'porcentaje' => (string) $p->porcentaje,
+            ])->all(),
         ];
     }
 
@@ -325,6 +350,17 @@ final class GastosControlador extends ControladorGastos
                 justificacion: $e['justificacion'] ?? null,
                 moneda: isset($e['moneda']) ? strtoupper((string) $e['moneda']) : 'MXN',
                 sucursalDestinoId: $id(Sucursal::class, $e['sucursal_destino'] ?? null, 'sucursal_destino'),
+                alcance: isset($e['alcance_atribucion']) ? AlcanceAtribucionGasto::from((string) $e['alcance_atribucion']) : null,
+                atribuidoUsuarioId: $id(User::class, $e['atribuido_usuario'] ?? null, 'atribuido_usuario'),
+                atribuidoRutaId: $id(Ruta::class, $e['atribuido_ruta'] ?? null, 'atribuido_ruta'),
+                prorrateo: array_values(array_map(fn (array $r) => new DatosProrrateo(
+                    TipoDestinoProrrateo::from((string) $r['destino_tipo']),
+                    (int) $id(match ((string) $r['destino_tipo']) {
+                        'usuario' => User::class, 'ruta' => Ruta::class, default => Sucursal::class,
+                    }, $r['destino'], 'prorrateo.destino'),
+                    isset($r['porcentaje']) ? (string) $r['porcentaje'] : null,
+                    isset($r['monto']) ? (string) $r['monto'] : null,
+                ), $e['prorrateo'] ?? [])),
             );
         } catch (InvalidArgumentException $ex) {
             throw new ErrorGasto('datos_invalidos', $ex->getMessage());

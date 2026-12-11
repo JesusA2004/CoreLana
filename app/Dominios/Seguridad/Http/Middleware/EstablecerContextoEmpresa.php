@@ -5,13 +5,16 @@ declare(strict_types=1);
 namespace App\Dominios\Seguridad\Http\Middleware;
 
 use App\Dominios\Organizacion\Servicios\ServicioSuscripcion;
+use App\Dominios\Seguridad\Enums\EstadoSesion;
 use App\Dominios\Seguridad\Excepciones\ExcepcionApi;
 use App\Dominios\Seguridad\Servicios\AccesoEmpresas;
+use App\Dominios\Seguridad\Servicios\ServicioSesiones;
 use App\Models\User;
 use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Laravel\Sanctum\PersonalAccessToken;
 use Symfony\Component\HttpFoundation\Response;
@@ -36,6 +39,7 @@ final class EstablecerContextoEmpresa
         private readonly AccesoEmpresas $acceso,
         private readonly ServicioSuscripcion $suscripcion,
         private readonly Auditoria $auditoria,
+        private readonly ServicioSesiones $sesiones,
     ) {}
 
     public function handle(Request $request, Closure $next): Response
@@ -47,7 +51,7 @@ final class EstablecerContextoEmpresa
         }
 
         if ($usuario->estaBloqueado()) {
-            throw new ExcepcionApi(403, 'usuario_bloqueado', 'El usuario está bloqueado.');
+            $this->cerrarAccesoBloqueado($request, $usuario);
         }
 
         $token = $usuario->currentAccessToken();
@@ -72,6 +76,30 @@ final class EstablecerContextoEmpresa
         return $next($request);
     }
 
+    /**
+     * Falla cerrado: un usuario bloqueado/dado de baja pierde el token o la sesión web con la que llega.
+     */
+    private function cerrarAccesoBloqueado(Request $request, User $usuario): never
+    {
+        $token = $usuario->currentAccessToken();
+
+        if ($token instanceof PersonalAccessToken) {
+            $this->sesiones->marcar([(string) $token->getAttribute('uuid')], EstadoSesion::Revocada, 'usuario_bloqueado', null, $usuario->id);
+            $token->delete();
+
+            throw new ExcepcionApi(401, 'usuario_bloqueado', 'El usuario está bloqueado.');
+        }
+
+        if ($request->hasSession()) {
+            $uuid = $request->session()->get(ServicioSesiones::CLAVE_SESION);
+            $this->sesiones->marcar(is_string($uuid) ? [$uuid] : [], EstadoSesion::Revocada, 'usuario_bloqueado', null, $usuario->id);
+            Auth::guard('web')->logout();
+            $request->session()->invalidate();
+        }
+
+        throw new ExcepcionApi(403, 'usuario_bloqueado', 'El usuario está bloqueado.');
+    }
+
     private function empresaDeToken(User $usuario, PersonalAccessToken $token): int
     {
         $empresaId = $token->getAttribute('empresa_id');
@@ -86,6 +114,7 @@ final class EstablecerContextoEmpresa
             $dispositivo = DB::table('dispositivos')->where('id', $dispositivoId)->first(['estado', 'usuario_id', 'ultima_conexion_en']);
 
             if ($dispositivo === null || $dispositivo->estado !== 'autorizado' || (int) $dispositivo->usuario_id !== $usuario->id) {
+                $this->sesiones->marcar([(string) $token->getAttribute('uuid')], EstadoSesion::Revocada, 'dispositivo_no_autorizado', null, $usuario->id);
                 $token->delete();
 
                 throw new ExcepcionApi(401, 'dispositivo_no_autorizado', 'El dispositivo ya no está autorizado; inicie sesión de nuevo.');

@@ -62,7 +62,7 @@ final class JornadasControlador extends ControladorDominioRutas
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (JornadaCampo $j) => P::jornada($j))->all(),
+            'data' => P::lista($pagina->items(), fn (JornadaCampo $j) => P::jornada($j)),
             'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
         ]);
     }

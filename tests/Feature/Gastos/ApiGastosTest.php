@@ -39,6 +39,7 @@ beforeEach(function () {
         'iva' => '80.00',
         'fecha_gasto' => '2026-12-10',
         'medio_pago' => 'efectivo_caja',
+        'alcance_atribucion' => 'sucursal',
     ];
 });
 
@@ -124,4 +125,28 @@ it('expone categorías y clasificaciones, y resume reportes para quien tiene per
         ->assertOk()->assertJsonPath('data.kpi.opex', '0.00');
     $this->withHeaders(encabezadosApi($director, $this->empresa))->getJson('/api/v1/gastos/reportes/exportacion-lendus?desde=2026-12-01&hasta=2026-12-31')
         ->assertOk()->assertJsonPath('data.hoja', 'Gastos')->assertJsonPath('data.encabezados.0', 'Empleado');
+});
+
+it('captura atribución y prorrateo por API y los devuelve en el recurso', function () {
+    $g2 = usuarioConPermisos($this->empresa, [Permisos::GASTO_VER], $this->sucursal);
+    $h = encabezadosApi($this->ejecutivo, $this->empresa);
+
+    $this->withHeaders($h)->postJson('/api/v1/gastos', ($this->cuerpo)(['alcance_atribucion' => null]))
+        ->assertStatus(422)->assertJsonPath('error.codigo', 'gastos.atribucion_requerida');
+
+    $r = $this->withHeaders($h)->postJson('/api/v1/gastos', ($this->cuerpo)([
+        'alcance_atribucion' => 'individual',
+        'prorrateo' => [
+            ['destino_tipo' => 'usuario', 'destino' => $this->cajero->uuid, 'porcentaje' => '75'],
+            ['destino_tipo' => 'usuario', 'destino' => $g2->uuid, 'porcentaje' => '25'],
+        ],
+    ]))->assertCreated()
+        ->assertJsonPath('data.prorrateado', true)
+        ->assertJsonPath('data.prorrateo.0.monto', '435.00')   // 580.00 × 75 %
+        ->assertJsonPath('data.prorrateo.1.monto', '145.00')
+        ->assertJsonPath('data.prorrateo.1.destino.uuid', $g2->uuid);
+
+    // PATCH sin prorrateo conserva el existente.
+    $this->withHeaders(encabezadosApi($this->ejecutivo, $this->empresa))->patchJson('/api/v1/gastos/'.$r->json('data.uuid'), ['concepto' => 'Gasolina ruta sur'])
+        ->assertOk()->assertJsonPath('data.prorrateo.0.porcentaje', '75.000000');
 });

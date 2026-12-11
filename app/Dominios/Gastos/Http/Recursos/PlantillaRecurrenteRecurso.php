@@ -36,6 +36,7 @@ final class PlantillaRecurrenteRecurso extends JsonResource
             'vigente_hasta' => $p->vigente_hasta?->toDateString(),
             'ultimo_periodo_generado' => $p->ultimo_periodo_generado,
             'activa' => $p->activa,
+            'alcance_atribucion' => $p->alcance_atribucion?->value,
         ];
     }
 }

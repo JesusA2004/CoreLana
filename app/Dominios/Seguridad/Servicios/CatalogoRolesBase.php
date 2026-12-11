@@ -21,7 +21,8 @@ final class CatalogoRolesBase
     private const ADMINISTRACION_SEGURIDAD = [
         'seguridad.usuario.crear', 'seguridad.usuario.editar', 'seguridad.rol.*', 'seguridad.asignacion.crear',
         'seguridad.asignacion.revocar', 'seguridad.limite.crear', 'seguridad.limite.editar', 'seguridad.limite.eliminar',
-        'seguridad.sesion.revocar', 'organizacion.configuracion.editar', 'organizacion.modulo.activar',
+        'seguridad.sesion.cerrar_todas', 'seguridad.sesion.eliminar_todas', 'seguridad.usuario.dar_de_baja', 'seguridad.usuario.reactivar',
+        'seguridad.usuario.bloquear', 'seguridad.usuario.desbloquear', 'seguridad.asignacion.editar', 'organizacion.configuracion.editar', 'organizacion.modulo.activar',
         'organizacion.modulo.desactivar', 'organizacion.empresa.editar',
     ];
 
@@ -39,6 +40,39 @@ final class CatalogoRolesBase
 
     /** Permisos `_propio` de Comunicaciones que reciben TODOS los roles base. */
     public const AUTOSERVICIO_COMUNICACIONES = 'comunicaciones.*.*_propio';
+
+    /** Autoservicio del módulo de sesiones (ver/cerrar/eliminar MIS sesiones) para TODOS los roles base. */
+    public const AUTOSERVICIO_SESIONES = 'seguridad.sesion.*_propias';
+
+    /** Gastos — quien solicita (ejecutivo): captura, envía a autorización y comprueba; ve los suyos (filtro en Gastos). */
+    public const GASTOS_SOLICITANTE = [
+        'gastos.gasto.ver', 'gastos.gasto.crear', 'gastos.gasto.editar', 'gastos.gasto.solicitar', 'gastos.gasto.comprobar',
+        'gastos.comprobante.ver', 'gastos.comprobante.subir', 'gastos.categoria.ver', 'gastos.proveedor.ver',
+    ];
+
+    /** Gastos — autorización (gerencias; límites por monto en limites_autorizacion). */
+    public const GASTOS_AUTORIZADOR = ['gastos.gasto.ver', 'gastos.gasto.autorizar', 'gastos.gasto.rechazar', 'gastos.comprobante.ver', 'gastos.reporte.ver'];
+
+    /** Gastos — pago desde caja propia (cajero, coordinadora de caja). */
+    public const GASTOS_PAGADOR = ['gastos.gasto.ver', 'gastos.gasto.pagar', 'gastos.comprobante.ver'];
+
+    /** Gastos — consulta, reportes y exportación (contador; el auditor ya los tiene por *.ver/*.exportar). */
+    public const GASTOS_CONSULTA = ['gastos.*.ver', 'gastos.gasto.exportar', 'gastos.reporte.*'];
+
+    /** Créditos — consulta de campo/comercial (ver créditos, cartera, estado de cuenta) + cotizar liquidación. */
+    public const CREDITOS_CONSULTA = ['creditos.*.ver', 'creditos.liquidacion.cotizar'];
+
+    /** Créditos — supervisión de sucursal: traspasos de cartera (crear) y solicitud de condonación. */
+    public const CREDITOS_SUPERVISION = [...self::CREDITOS_CONSULTA, 'creditos.traspaso.crear', 'creditos.condonacion.solicitar'];
+
+    /** Créditos — gerencia regional: autoriza/ejecuta traspasos y autoriza condonaciones (límites por monto). */
+    public const CREDITOS_REGIONAL = [...self::CREDITOS_SUPERVISION, 'creditos.traspaso.autorizar', 'creditos.traspaso.ejecutar', 'creditos.condonacion.autorizar'];
+
+    /** Riesgos — análisis: consultar buró, ver resumen y evaluar (analista de crédito, mesa de control). */
+    public const RIESGOS_ANALISIS = [
+        'riesgos.consulta.solicitar', 'riesgos.consulta.ver', 'riesgos.evaluacion.ejecutar', 'riesgos.evaluacion.ver',
+        'riesgos.politica.ver', 'riesgos.alerta.ver', 'riesgos.lista.cribar', 'riesgos.coincidencia.ver', 'riesgos.proveedor.ver',
+    ];
 
     /**
      * Caja personal de quien maneja efectivo (cada persona opera SU caja; caja.efectivo.operar
@@ -72,24 +106,24 @@ final class CatalogoRolesBase
                 'descripcion' => 'Gerencia de región: sucursales, nodos y operación de su región.',
                 'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', 'organizacion.sucursal.*', 'organizacion.nodo.*',
                     'organizacion.geocerca.*', 'organizacion.horario.*', 'organizacion.dispositivo.*', 'cobranza.*', 'reportes.*', 'seguridad.delegacion.*',
-                    'rutas.rotacion.autorizar', 'rutas.rotacion.ejecutar', 'rutas.cobertura.autorizar_entre_sucursales'],
+                    'rutas.rotacion.autorizar', 'rutas.rotacion.ejecutar', 'rutas.cobertura.autorizar_entre_sucursales', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_REGIONAL],
                 'excluir' => self::ADMINISTRACION_SEGURIDAD,
             ],
             'gerente_sucursal' => [
                 'descripcion' => 'Gerencia de sucursal: nodos, cajas, cobranza y originación de su sucursal.',
                 'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', 'organizacion.nodo.*', 'organizacion.geocerca.*',
                     'organizacion.horario.*', 'organizacion.dispositivo.*', 'caja.*', 'cobranza.*', 'originacion.*', 'reportes.*', 'seguridad.delegacion.*',
-                    ...self::RUTAS_SUPERVISION, 'rutas.cobertura.autorizar', 'rutas.rotacion.crear', 'rutas.rotacion.validar'],
+                    ...self::RUTAS_SUPERVISION, 'rutas.cobertura.autorizar', 'rutas.rotacion.crear', 'rutas.rotacion.validar', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_SUPERVISION],
                 'excluir' => [...self::ADMINISTRACION_SEGURIDAD, 'organizacion.nodo.crear'],
             ],
             'supervisor' => [
                 'descripcion' => 'Supervisión de operación de campo y caja.',
-                'permisos' => ['*.ver', 'cobranza.*', 'caja.arqueo.*', 'organizacion.dispositivo.ver', ...self::RUTAS_SUPERVISION],
+                'permisos' => ['*.ver', 'cobranza.*', 'caja.arqueo.*', 'organizacion.dispositivo.ver', ...self::RUTAS_SUPERVISION, ...self::CREDITOS_SUPERVISION],
                 'excluir' => ['seguridad.*', 'organizacion.configuracion.*'],
             ],
             'analista_credito' => [
                 'descripcion' => 'Análisis y evaluación de solicitudes de crédito.',
-                'permisos' => ['originacion.*', 'riesgos.*', 'personas.*.ver', 'personas.*.crear', 'personas.*.editar',
+                'permisos' => ['originacion.*', ...self::RIESGOS_ANALISIS, 'personas.*.ver', 'personas.*.crear', 'personas.*.editar',
                     'productos.*.ver', 'creditos.*.ver', 'organizacion.sucursal.ver'],
                 'excluir' => ['originacion.*.aprobar', 'originacion.comite.*'],
             ],
@@ -102,13 +136,13 @@ final class CatalogoRolesBase
             'ejecutivo' => [
                 'descripcion' => 'Ejecutivo comercial: prospección, alta de personas y solicitudes.',
                 'permisos' => ['personas.*', 'originacion.prospecto.*', 'originacion.solicitud.ver', 'originacion.solicitud.crear',
-                    'originacion.solicitud.editar', 'productos.*.ver', 'creditos.*.ver', 'pagos.*.ver', 'organizacion.sucursal.ver'],
+                    'originacion.solicitud.editar', 'productos.*.ver', 'creditos.*.ver', 'pagos.*.ver', 'organizacion.sucursal.ver', ...self::GASTOS_SOLICITANTE, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['personas.bloqueo.*', 'personas.*.eliminar'],
             ],
             'cajero' => [
                 'descripcion' => 'Operación de caja: apertura/cierre, cobros y recibos.',
                 'permisos' => ['caja.*', 'pagos.pago.*', 'pagos.recibo.*', 'creditos.*.ver', 'personas.*.ver',
-                    'desembolsos.desembolso.ver', 'desembolsos.desembolso.ejecutar', 'organizacion.nodo.ver'],
+                    'desembolsos.desembolso.ver', 'desembolsos.desembolso.ejecutar', 'organizacion.nodo.ver', ...self::GASTOS_PAGADOR],
                 // Regla de dos personas: el cajero entrega efectivo, nunca lo recibe ni custodia bóvedas.
                 'excluir' => ['caja.*.autorizar', 'caja.diferencia.*', 'pagos.pago.reversar', 'caja.entrega.recibir',
                     'caja.entrega.rechazar', 'caja.boveda.*', 'caja.resguardo.*', 'caja.asignacion.gestionar'],
@@ -120,20 +154,20 @@ final class CatalogoRolesBase
                     'caja.boveda.exportar', 'caja.deposito.registrar', 'caja.caja.ver', 'caja.sesion.abrir', 'caja.sesion.ver',
                     'caja.sesion.cerrar', 'caja.sesion.iniciar_corte', 'caja.movimiento.ver', 'caja.transferencia.*',
                     'caja.arqueo.ver', 'caja.arqueo.registrar', 'caja.comprobante.*', 'caja.denominacion.ver',
-                    'caja.historial.ver', 'caja.corte.ver', 'tesoreria.remesa.*'],
+                    'caja.historial.ver', 'caja.corte.ver', 'tesoreria.remesa.*', ...self::GASTOS_PAGADOR],
                 'excluir' => [],
             ],
             'gestor' => [
                 'descripcion' => 'Gestor de cobranza en campo (app móvil).',
                 'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
-                    ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR],
+                    ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['cobranza.*.asignar', 'cobranza.*.exportar', 'cobranza.*.configurar'],
             ],
             'gestor_volante' => [
                 'descripcion' => 'Gestor volante: cubre rutas de otros gestores; lo cobrado entra a SU propia caja.',
                 // TODO(Cobranza/Créditos): lectura de cartera de toda la sucursal cuando esos catálogos la definan (docs/permisos.md).
                 'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
-                    ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR],
+                    ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['cobranza.*.asignar', 'cobranza.*.exportar', 'cobranza.*.configurar'],
             ],
             'mesa_control' => [
@@ -145,7 +179,7 @@ final class CatalogoRolesBase
                     'personas.persona.ver', 'personas.persona.editar', 'personas.persona.buscar', 'personas.cliente.ver', 'personas.cliente.editar',
                     'personas.cliente.buscar', 'personas.cliente.vista_integral', 'personas.documento.ver', 'personas.documento.subir',
                     'personas.documento.validar', 'personas.identificacion.*', 'personas.domicilio.*', 'personas.contacto.*',
-                    'personas.referencia.*', 'personas.consentimiento.ver', 'personas.bloqueo.ver'],
+                    'personas.referencia.*', 'personas.consentimiento.ver', 'personas.bloqueo.ver', ...self::RIESGOS_ANALISIS],
                 'excluir' => ['caja.*'],
             ],
             'tesorero' => [
@@ -155,17 +189,17 @@ final class CatalogoRolesBase
             ],
             'contador' => [
                 'descripcion' => 'Contabilidad: pólizas, catálogos, periodos y cierres.',
-                'permisos' => ['contabilidad.*', 'tesoreria.*.ver', 'reportes.*', 'cortes.*.ver', 'creditos.*.ver', 'pagos.*.ver'],
+                'permisos' => ['contabilidad.*', 'tesoreria.*.ver', 'reportes.*', 'cortes.*.ver', 'creditos.*.ver', 'pagos.*.ver', ...self::GASTOS_CONSULTA],
                 'excluir' => [],
             ],
             'auditor' => [
-                'descripcion' => 'Auditoría: solo lectura y exportación, incluida la bitácora.',
-                'permisos' => $soloLectura,
+                'descripcion' => 'Auditoría: solo lectura y exportación, incluida la bitácora y las sesiones de todos.',
+                'permisos' => [...$soloLectura, 'seguridad.sesion.ver_todas'],
                 'excluir' => ['*.*.ver_propio'],
             ],
             'cliente' => [
                 'descripcion' => 'Cliente final en la app: solo sus propios datos.',
-                'permisos' => ['*.*.ver_propio', '*.*.descargar_propio', 'cliente.*'],
+                'permisos' => ['*.*.ver_propio', '*.*.descargar_propio', 'cliente.*', 'creditos.cliente.consultar'],
                 'excluir' => [],
             ],
         ];
@@ -184,9 +218,9 @@ final class CatalogoRolesBase
         }
 
         return array_values(array_filter($permisos, static function (string $nombre) use ($def): bool {
-            // Autoservicio de Comunicaciones (dispositivo push, notificaciones y preferencias propias):
+            // Autoservicio de Comunicaciones (dispositivo push, notificaciones y preferencias propias) y de sesiones:
             // todos los roles base tienen usuarios con acceso app/web; prevalece sobre las exclusiones.
-            if (fnmatch(self::AUTOSERVICIO_COMUNICACIONES, $nombre)) {
+            if (fnmatch(self::AUTOSERVICIO_COMUNICACIONES, $nombre) || fnmatch(self::AUTOSERVICIO_SESIONES, $nombre)) {
                 return true;
             }
 

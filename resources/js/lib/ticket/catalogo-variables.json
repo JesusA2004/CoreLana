@@ -1,0 +1,61 @@
+{
+    "version": 1,
+    "variables": {
+        "empresa.nombre": { "tipo": "texto", "descripcion": "Nombre comercial de la empresa", "ejemplo": "Financiera Ejemplo" },
+        "empresa.rfc": { "tipo": "texto", "descripcion": "RFC de la empresa", "ejemplo": "FEJ200101AB1" },
+        "empresa.telefono": { "tipo": "texto", "descripcion": "Teléfono de atención de la empresa", "ejemplo": "800 123 4567" },
+        "sucursal.nombre": { "tipo": "texto", "descripcion": "Sucursal del crédito", "ejemplo": "Orizaba Centro" },
+        "gestor.nombre": { "tipo": "texto", "descripcion": "Nombre del gestor que emite el comprobante", "ejemplo": "Pedro Ruiz" },
+        "cliente.nombre_corto": { "tipo": "texto", "descripcion": "Nombre parcial del cliente (sin apellidos completos)", "ejemplo": "María H. L." },
+        "credito.numero_contrato": { "tipo": "texto", "descripcion": "Número de contrato del crédito", "ejemplo": "ORI26S0001" },
+        "pago.monto": { "tipo": "dinero", "descripcion": "Monto recibido", "ejemplo": "1250.00" },
+        "pago.excedente": { "tipo": "dinero", "descripcion": "Excedente del pago sobre lo exigible (si existe)", "ejemplo": "0.00" },
+        "saldo.antes": { "tipo": "dinero", "descripcion": "Saldo antes del pago", "ejemplo": "8750.00" },
+        "saldo.despues": { "tipo": "dinero", "descripcion": "Saldo después del pago", "ejemplo": "7500.00" },
+        "saldo.provisional": { "tipo": "booleano", "descripcion": "Verdadero si el saldo después es provisional (sin prelación, impreso sin señal)", "ejemplo": true },
+        "proximo_pago.fecha": { "tipo": "fecha", "descripcion": "Fecha del siguiente pago", "ejemplo": "2026-12-18" },
+        "proximo_pago.monto": { "tipo": "dinero", "descripcion": "Monto del siguiente pago", "ejemplo": "1250.00" },
+        "desembolso.monto": { "tipo": "dinero", "descripcion": "Monto desembolsado en efectivo", "ejemplo": "10000.00" },
+        "promesa_pago.fecha": { "tipo": "fecha", "descripcion": "Fecha comprometida en la promesa de pago", "ejemplo": "2026-12-15" },
+        "promesa_pago.monto": { "tipo": "dinero", "descripcion": "Monto comprometido en la promesa de pago", "ejemplo": "1250.00" },
+        "convenio.numero": { "tipo": "texto", "descripcion": "Número del convenio de pago", "ejemplo": "CV-000045" },
+        "visita.resultado": { "tipo": "texto", "descripcion": "Resultado de la visita", "ejemplo": "Cliente localizado" },
+        "folio": { "tipo": "texto", "descripcion": "Folio del comprobante (bloque reservado por dispositivo)", "ejemplo": "T-ORI-0042-000123" },
+        "fecha_hora": { "tipo": "fecha_hora", "descripcion": "Fecha y hora local de emisión", "ejemplo": "2026-12-11T10:42:00-06:00" },
+        "reimpresion.numero": { "tipo": "entero", "descripcion": "Número de reimpresión (ausente en la impresión original)", "ejemplo": null },
+        "referencia_pago": { "tipo": "texto", "descripcion": "Referencia de pago del crédito", "ejemplo": "REF1234567" },
+        "cuenta_deposito.banco": { "tipo": "texto", "descripcion": "Banco de la cuenta de depósito de la empresa", "ejemplo": "Banco Ejemplo" },
+        "cuenta_deposito.clabe_enmascarada": { "tipo": "texto", "descripcion": "CLABE de depósito de la empresa, enmascarada", "ejemplo": "************1234" },
+        "qr.url_validacion": { "tipo": "texto", "descripcion": "URL para validar el comprobante", "ejemplo": "https://valida.corelana.mx/t/T-ORI-0042-000123" }
+    },
+    "colecciones": {
+        "desglose": {
+            "descripcion": "Desglose por concepto (cuando está disponible: modo en línea o recibo oficial)",
+            "campos": {
+                "concepto": { "tipo": "texto", "descripcion": "Concepto aplicado" },
+                "monto": { "tipo": "dinero", "descripcion": "Monto aplicado al concepto" }
+            },
+            "ejemplo": [
+                { "concepto": "Capital", "monto": "1000.00" },
+                { "concepto": "Interés", "monto": "215.52" },
+                { "concepto": "IVA de interés", "monto": "34.48" }
+            ]
+        }
+    },
+    "escenarios": {
+        "pago": { "descripcion": "Pago normal en campo (saldo provisional, sin desglose)", "datos": { "desglose": [] } },
+        "pago_con_excedente": {
+            "descripcion": "Pago con excedente",
+            "datos": { "pago": { "monto": "1500.00", "excedente": "250.00" }, "saldo": { "despues": "7250.00" } }
+        },
+        "pago_en_linea": {
+            "descripcion": "Pago aplicado en línea (saldo definitivo, con desglose)",
+            "datos": { "saldo": { "provisional": false } }
+        },
+        "reimpresion": { "descripcion": "Reimpresión número 2", "datos": { "reimpresion": { "numero": 2 } } },
+        "nombre_largo": {
+            "descripcion": "Textos largos para revisar el ajuste de líneas",
+            "datos": { "cliente": { "nombre_corto": "María de los Ángeles Hernández" }, "sucursal": { "nombre": "Sucursal Orizaba Centro Histórico Poniente" } }
+        }
+    }
+}

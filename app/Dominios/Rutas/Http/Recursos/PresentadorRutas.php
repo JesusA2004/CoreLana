@@ -13,8 +13,11 @@ use App\Dominios\Rutas\Modelos\Ruta;
 use App\Dominios\Rutas\Modelos\VisitaCampo;
 use App\Dominios\Rutas\Servicios\ServicioRutas;
 use Carbon\CarbonImmutable;
+use Closure;
 use DateTimeInterface;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use stdClass;
 
 /**
  * Representación JSON del dominio: solo uuids públicos (nunca ids internos), coordenadas con nombre
@@ -22,6 +25,103 @@ use Illuminate\Support\Facades\DB;
  */
 final class PresentadorRutas
 {
+    /**
+     * Llaves foráneas → tabla del uuid público, por modelo. Se usan para precargar en lote los uuid
+     * de una página completa (una consulta por tabla) en lugar de una consulta por campo y fila.
+     */
+    private const REFERENCIAS = [
+        Ruta::class => ['sucursal_id' => 'sucursales', 'nodo_id' => 'nodos_operativos', 'gestor_titular_id' => 'users', 'gestor_suplente_id' => 'users', 'geocerca_id' => 'geocercas', 'caja_id' => 'cajas'],
+        JornadaCampo::class => ['usuario_id' => 'users', 'ruta_id' => 'rutas', 'sucursal_id' => 'sucursales', 'dispositivo_id' => 'dispositivos', 'cobertura_id' => 'coberturas_ruta', 'cerrada_por' => 'users'],
+        CoberturaRuta::class => ['ruta_id' => 'rutas', 'gestor_titular_id' => 'users', 'gestor_volante_id' => 'users', 'sucursal_volante_id' => 'sucursales', 'solicitada_por' => 'users', 'autorizada_por' => 'users'],
+        AlertaGeocerca::class => ['jornada_id' => 'jornadas_campo', 'ruta_id' => 'rutas', 'usuario_id' => 'users', 'atendida_por' => 'users'],
+        VisitaCampo::class => ['usuario_id' => 'users', 'jornada_id' => 'jornadas_campo', 'ruta_id' => 'rutas', 'punto_ruta_id' => 'puntos_ruta', 'sucursal_id' => 'sucursales', 'cliente_id' => 'clientes', 'domicilio_id' => 'domicilios'],
+    ];
+
+    /** Tablas con columna geography `ubicacion` cuya latitud/longitud se precarga. */
+    private const UBICACIONES = [AlertaGeocerca::class => 'alertas_geocerca', VisitaCampo::class => 'visitas_campo'];
+
+    /** @var array<string, array<int, string|null>> */
+    private static array $uuids = [];
+
+    /** @var array<string, array<int, stdClass>> */
+    private static array $ubicaciones = [];
+
+    /** @var array<int, mixed>|null */
+    private static ?array $encargadosCaja = null;
+
+    /**
+     * Presenta una página de modelos con sus referencias precargadas en lote (sin N+1). La precarga
+     * vive solo durante esta llamada.
+     *
+     * @template T of Model
+     *
+     * @param  iterable<T>  $modelos
+     * @param  Closure(T): array<string, mixed>  $presentar
+     * @return list<array<string, mixed>>
+     */
+    public static function lista(iterable $modelos, Closure $presentar): array
+    {
+        $modelos = is_array($modelos) ? array_values($modelos) : iterator_to_array($modelos, false);
+        self::precargar($modelos);
+
+        try {
+            return array_map($presentar, $modelos);
+        } finally {
+            self::$uuids = [];
+            self::$ubicaciones = [];
+            self::$encargadosCaja = null;
+        }
+    }
+
+    /**
+     * @param  list<Model>  $modelos
+     */
+    private static function precargar(array $modelos): void
+    {
+        $ids = [];
+        $propios = [];
+        foreach ($modelos as $m) {
+            foreach (self::REFERENCIAS[$m::class] ?? [] as $campo => $tabla) {
+                $id = $m->getAttribute($campo);
+                if ($id !== null) {
+                    $ids[$tabla][(int) $id] = null;
+                }
+            }
+            $propios[$m::class][] = (int) $m->getKey();
+        }
+
+        foreach ($ids as $tabla => $mapa) {
+            foreach (DB::table($tabla)->whereIn('id', array_keys($mapa))->pluck('uuid', 'id') as $id => $uuid) {
+                $mapa[(int) $id] = $uuid === null ? null : (string) $uuid;
+            }
+            self::$uuids[$tabla] = $mapa;
+        }
+
+        foreach (self::UBICACIONES as $clase => $tabla) {
+            if (! isset($propios[$clase])) {
+                continue;
+            }
+            $filas = DB::table($tabla)->whereIn('id', $propios[$clase])
+                ->get(['id', DB::raw('ST_Y(ubicacion::geometry) AS lat'), DB::raw('ST_X(ubicacion::geometry) AS lng')]);
+            self::$ubicaciones[$tabla] = $filas->keyBy(fn (stdClass $f) => (int) $f->id)->all();
+        }
+
+        if (isset($ids['cajas'])) {
+            self::$encargadosCaja = DB::table('cajas')->whereIn('id', array_keys($ids['cajas']))->pluck('responsable_usuario_id', 'id')->all();
+        }
+    }
+
+    private static function ubicacion(string $tabla, int $id): ?stdClass
+    {
+        if (isset(self::$ubicaciones[$tabla])) {
+            return self::$ubicaciones[$tabla][$id] ?? null;
+        }
+
+        $fila = DB::selectOne("SELECT ST_Y(ubicacion::geometry) AS lat, ST_X(ubicacion::geometry) AS lng FROM {$tabla} WHERE id = ?", [$id]);
+
+        return $fila instanceof stdClass ? $fila : null;
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -40,7 +140,9 @@ final class PresentadorRutas
             'dias_operacion' => array_map('intval', $ruta->dias_operacion),
             'geocerca_uuid' => self::uuid('geocercas', $ruta->geocerca_id),
             'caja_uuid' => self::uuid('cajas', $ruta->caja_id),
-            'advertencias' => ServicioRutas::advertencias($ruta),
+            'advertencias' => self::$encargadosCaja !== null && $ruta->caja_id !== null
+                ? ServicioRutas::advertenciasConEncargado($ruta, self::$encargadosCaja[$ruta->caja_id] ?? null)
+                : ServicioRutas::advertencias($ruta),
             'radio_corredor_metros' => $ruta->radio_corredor_metros,
             'tolerancia_metros' => $ruta->tolerancia_metros,
             'radio_visita_metros' => $ruta->radio_visita_metros,
@@ -141,7 +243,7 @@ final class PresentadorRutas
      */
     public static function alerta(AlertaGeocerca $a): array
     {
-        $ubicacion = DB::selectOne('SELECT ST_Y(ubicacion::geometry) AS lat, ST_X(ubicacion::geometry) AS lng FROM alertas_geocerca WHERE id = ?', [$a->id]);
+        $ubicacion = self::ubicacion('alertas_geocerca', $a->id);
 
         return [
             'uuid' => $a->uuid,
@@ -174,7 +276,7 @@ final class PresentadorRutas
      */
     public static function visita(VisitaCampo $v): array
     {
-        $ubicacion = DB::selectOne('SELECT ST_Y(ubicacion::geometry) AS lat, ST_X(ubicacion::geometry) AS lng FROM visitas_campo WHERE id = ?', [$v->id]);
+        $ubicacion = self::ubicacion('visitas_campo', $v->id);
 
         return [
             'uuid' => $v->uuid,
@@ -228,6 +330,9 @@ final class PresentadorRutas
     {
         if ($id === null) {
             return null;
+        }
+        if (isset(self::$uuids[$tabla]) && array_key_exists($id, self::$uuids[$tabla])) {
+            return self::$uuids[$tabla][$id];
         }
 
         $uuid = DB::table($tabla)->where('id', $id)->value('uuid');

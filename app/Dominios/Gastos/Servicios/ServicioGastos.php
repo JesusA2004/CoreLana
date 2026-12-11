@@ -66,6 +66,7 @@ final class ServicioGastos
         private readonly ContabilizadorGastos $contabilizador,
         private readonly ConfiguracionGastos $configuracion,
         private readonly ServicioCaja $caja,
+        private readonly AtribucionGastos $atribucion,
     ) {}
 
     // ------------------------------------------------------------------ alta y edición
@@ -87,6 +88,7 @@ final class ServicioGastos
             }
             $gasto->folio = $this->folios->siguiente('gasto', '', 'G-', 8);
             $gasto->save();
+            $this->atribucion->guardarProrrateo($gasto, $datos);
 
             $this->historial($gasto, null, EstadoGasto::Borrador, $actor->id, $plantilla !== null ? "Generado por plantilla recurrente {$plantilla->uuid} ({$periodo})" : null);
             $this->auditoria->registrar('gastos.gasto.crear', $gasto, null, $this->resumen($gasto));
@@ -107,6 +109,7 @@ final class ServicioGastos
             $this->asignarDatos($gasto, $datos);
             $this->autorizador->verificar($actor, Permisos::GASTO_EDITAR, $gasto->ambito());
             $gasto->save();
+            $this->atribucion->guardarProrrateo($gasto, $datos);
             $this->auditoria->registrar('gastos.gasto.editar', $gasto, $antes, $this->resumen($gasto));
 
             return $gasto;
@@ -236,6 +239,7 @@ final class ServicioGastos
                 $movimiento = $this->pagarEnEfectivo($gasto, $pagador, $datos);
                 $gasto->movimiento_caja_id = $movimiento->id;
                 $gasto->sesion_caja_id = $movimiento->sesion_id;
+                $gasto->caja_id = (int) DB::table('sesiones_caja')->where('id', $movimiento->sesion_id)->value('caja_id');
                 $fechaPago = $movimiento->fecha_valor;
                 $gasto->fecha_pago = $fechaPago;
             } else {
@@ -468,6 +472,7 @@ final class ServicioGastos
             'medio_pago' => $d->medioPago,
             'cuenta_bancaria_id' => $d->cuentaBancariaId,
         ]);
+        $this->atribucion->asignar($gasto, $d, $resuelta['alcance']);
     }
 
     private function exigirTransicion(Gasto $gasto, EstadoGasto $destino, string $accion): void
@@ -537,6 +542,8 @@ final class ServicioGastos
             'subtotal' => (string) $g->subtotal, 'iva' => (string) $g->iva, 'total' => (string) $g->total,
             'monto_empleado' => (string) $g->monto_empleado, 'medio_pago' => $g->medio_pago->value,
             'fecha_gasto' => $g->fecha_gasto->toDateString(),
+            'alcance' => $g->alcance_atribucion->value, 'atribuido_usuario_id' => $g->atribuido_usuario_id,
+            'atribuido_ruta_id' => $g->atribuido_ruta_id, 'prorrateado' => $g->prorrateado,
         ];
     }
 }

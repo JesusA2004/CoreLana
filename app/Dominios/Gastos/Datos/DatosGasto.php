@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dominios\Gastos\Datos;
 
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Nucleo\Dinero\Decimal;
 use Brick\Math\BigDecimal;
@@ -21,6 +22,8 @@ use InvalidArgumentException;
  *  - subtotal / iva: cadenas decimales (máx. 2 decimales); un float se rechaza. total = subtotal + iva.
  *  - montoEmpleado: parte que absorbe el empleado (Lendus «Monto pagado empleado»); la empresa paga
  *    (de caja o banco) monto_empresa = total − montoEmpleado, que debe ser > 0.
+ *  - alcance (NULL = el de la categoría), colaborador/ruta atribuidos y prorrateo opcional sobre
+ *    monto_empresa (porcentajes o montos; el servicio completa el otro valor y verifica la suma).
  */
 final readonly class DatosGasto
 {
@@ -53,6 +56,11 @@ final readonly class DatosGasto
         public ?string $justificacion = null,
         public string $moneda = 'MXN',
         public ?int $sucursalDestinoId = null,
+        public ?AlcanceAtribucionGasto $alcance = null,
+        public ?int $atribuidoUsuarioId = null,
+        public ?int $atribuidoRutaId = null,
+        /** @var list<DatosProrrateo> */
+        public array $prorrateo = [],
     ) {
         $this->subtotal = self::monto($subtotal, 'subtotal');
         $this->iva = self::monto($iva ?? '0', 'iva');

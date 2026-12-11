@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Dominios\Gastos\Modelos;
 
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\EstadoGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Dominios\Organizacion\Modelos\Sucursal;
+use App\Dominios\Rutas\Modelos\Ruta;
 use App\Dominios\Tesoreria\Modelos\CuentaBancaria;
 use App\Models\User;
 use App\Nucleo\Dinero\CastDecimal;
@@ -53,7 +55,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property MedioPagoGasto $medio_pago
  * @property int|null $cuenta_bancaria_id
  * @property string|null $referencia_pago
+ * @property int|null $caja_id
  * @property int|null $sesion_caja_id
+ * @property int|null $zona_id
+ * @property int|null $region_id
+ * @property AlcanceAtribucionGasto $alcance_atribucion
+ * @property int|null $atribuido_usuario_id
+ * @property int|null $atribuido_ruta_id
+ * @property bool $prorrateado
  * @property int|null $movimiento_caja_id
  * @property EstadoGasto $estado
  * @property int $aprobaciones_requeridas
@@ -78,6 +87,9 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property-read User $solicitante
  * @property-read Collection<int, AutorizacionGasto> $autorizaciones
  * @property-read Collection<int, ComprobanteGasto> $comprobantes
+ * @property-read Collection<int, ProrrateoGasto> $prorrateos
+ * @property-read User|null $atribuidoUsuario
+ * @property-read Ruta|null $atribuidoRuta
  */
 class Gasto extends Model
 {
@@ -108,7 +120,14 @@ class Gasto extends Model
             'registrado_en' => 'immutable_datetime',
             'medio_pago' => MedioPagoGasto::class,
             'cuenta_bancaria_id' => 'integer',
+            'caja_id' => 'integer',
             'sesion_caja_id' => 'integer',
+            'zona_id' => 'integer',
+            'region_id' => 'integer',
+            'alcance_atribucion' => AlcanceAtribucionGasto::class,
+            'atribuido_usuario_id' => 'integer',
+            'atribuido_ruta_id' => 'integer',
+            'prorrateado' => 'boolean',
             'movimiento_caja_id' => 'integer',
             'estado' => EstadoGasto::class,
             'aprobaciones_requeridas' => 'integer',
@@ -154,7 +173,7 @@ class Gasto extends Model
     }
 
     /** Relaciones que necesita GastoRecurso (carga ansiosa: los modelos son estrictos). */
-    public const RELACIONES_RECURSO = ['categoria', 'clasificacion', 'proveedor', 'solicitante', 'autorizador', 'sucursal', 'cuentaBancaria'];
+    public const RELACIONES_RECURSO = ['categoria', 'clasificacion', 'proveedor', 'solicitante', 'autorizador', 'sucursal', 'cuentaBancaria', 'prorrateos.usuario', 'prorrateos.ruta', 'prorrateos.sucursal', 'atribuidoUsuario', 'atribuidoRuta'];
 
     /** @return BelongsTo<Sucursal, $this> */
     public function sucursal(): BelongsTo
@@ -190,5 +209,23 @@ class Gasto extends Model
     public function comprobantes(): HasMany
     {
         return $this->hasMany(ComprobanteGasto::class, 'gasto_id');
+    }
+
+    /** @return HasMany<ProrrateoGasto, $this> */
+    public function prorrateos(): HasMany
+    {
+        return $this->hasMany(ProrrateoGasto::class, 'gasto_id')->orderBy('id');
+    }
+
+    /** @return BelongsTo<User, $this> */
+    public function atribuidoUsuario(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'atribuido_usuario_id');
+    }
+
+    /** @return BelongsTo<Ruta, $this> */
+    public function atribuidoRuta(): BelongsTo
+    {
+        return $this->belongsTo(Ruta::class, 'atribuido_ruta_id');
     }
 }

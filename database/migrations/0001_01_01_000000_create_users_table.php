@@ -34,6 +34,9 @@ return new class extends Migration
             $table->text('user_agent')->nullable();
             $table->longText('payload');
             $table->integer('last_activity')->index();
+
+            // Módulo de sesiones (Seguridad): sesiones web de un usuario por actividad reciente.
+            $table->index(['user_id', 'last_activity'], 'sessions_usuario_actividad_idx');
         });
     }
 

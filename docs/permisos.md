@@ -55,6 +55,22 @@ gerente_regional, gerente_sucursal, supervisor, analista_credito, comite, ejecut
 contador, auditor, cliente. Los patrones (`fnmatch`) incorporan los permisos que agreguen otros dominios al volver a
 sincronizar con `--roles-base`. La sincronización es **aditiva**: nunca quita permisos que la empresa haya personalizado.
 
+Mapeos destacados de `CatalogoRolesBase`:
+- Autoservicio: todos los roles reciben `seguridad.sesion.*_propias` (`AUTOSERVICIO_SESIONES`); el auditor además
+  `seguridad.sesion.ver_todas`; la administración de seguridad (`administrador_empresa`) recibe
+  `seguridad.sesion.cerrar_todas|eliminar_todas`, `seguridad.usuario.dar_de_baja|reactivar`.
+- Gastos: `GASTOS_SOLICITANTE` (ejecutivo), `GASTOS_AUTORIZADOR` (gerentes), `GASTOS_PAGADOR` (cajero,
+  coordinador_caja), `GASTOS_CONSULTA` (contador).
+- Riesgos: `RIESGOS_ANALISIS` (analista_credito, mesa_control) en lugar de `riesgos.*`.
+- Créditos: cliente → `creditos.cliente.consultar`; ejecutivo/gestor/gestor_volante → `CREDITOS_CONSULTA`
+  (`creditos.*.ver`, `creditos.liquidacion.cotizar`); supervisor/gerente_sucursal → `CREDITOS_SUPERVISION`
+  (+ `creditos.traspaso.crear`, `creditos.condonacion.solicitar`); gerente_regional → `CREDITOS_REGIONAL`
+  (+ traspaso autorizar/ejecutar, `creditos.condonacion.autorizar` con límite por monto); contador/auditor → ver y
+  exportar; administrador_empresa → todo.
+
+**Anti-escalamiento**: al crear/editar roles, asignar roles o asignaciones, configurar límites y delegar, el actor
+solo puede otorgar permisos que él mismo tiene (y límites ≤ al suyo); nunca a sí mismo.
+
 El **superadministrador** de plataforma NO es un rol: es la bandera `users.es_superadministrador` (ver docs/seguridad.md).
 
 ## Cómo autorizar (para todos los dominios)
@@ -92,7 +108,8 @@ sus permisos de gerente se apliquen en la primera.
 
 Códigos de `AutorizacionDenegada::$motivo`: `sin_contexto_empresa`, `permiso_inexistente`, `usuario_bloqueado`,
 `dispositivo_no_autorizado`, `token_de_otra_empresa`, `ambito_invalido`, `ambito_de_otra_empresa`, `sin_permiso`,
-`fuera_de_ambito`, `sin_limite_autorizacion`, `monto_excede_limite`, `segregacion_funciones`, y en la autorización
+`fuera_de_ambito`, `sin_limite_autorizacion`, `monto_excede_limite`, `segregacion_funciones`,
+`escalamiento_privilegios`, `titular_protegido`, `rol_protegido`, y en la autorización
 dual: `solicitud_no_pendiente`, `solicitud_expirada`, `solicitud_no_aprobada`, `aprobacion_duplicada`, `carga_alterada`.
 
 ## Límites por monto
@@ -131,9 +148,11 @@ asignar_responsable, exportar), geocerca (ver, crear, editar, desactivar, export
 eliminar), dispositivo (ver, autorizar, bloquear, revocar, asignar, exportar), empresa (ver, editar), configuracion
 (ver, editar), suscripcion.ver, modulo (ver, activar, desactivar).
 
-Seguridad (`seguridad.*`): usuario (ver, crear, editar, bloquear, desbloquear, exportar), rol (ver, crear, editar,
-eliminar, asignar), permiso.ver, asignacion (ver, crear, revocar), limite (ver, crear, editar, eliminar), delegacion
-(ver, crear, revocar), solicitud_autorizacion (ver, cancelar), sesion (ver, revocar), bitacora (ver, exportar).
+Seguridad (`seguridad.*`): usuario (ver, crear, editar, bloquear, desbloquear, dar_de_baja, reactivar, exportar),
+rol (ver, crear, editar, eliminar, asignar, retirar), permiso.ver, asignacion (ver, crear, editar, revocar), limite
+(ver, crear, editar, eliminar), delegacion (ver, crear, revocar), solicitud_autorizacion (ver, cancelar), sesion
+(ver_propias, cerrar_propias, eliminar_propias, ver_todas, cerrar_todas, eliminar_todas), bitacora (ver, exportar).
+Los antiguos `seguridad.sesion.ver|revocar` se eliminaron.
 
 Aprobar una solicitud dual exige el **permiso de la operación**, no un permiso de Seguridad.
 

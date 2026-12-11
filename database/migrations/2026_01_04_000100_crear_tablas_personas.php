@@ -33,6 +33,7 @@ return new class extends Migration
 
             $table->index(['empresa_id', 'estado']);
             $table->index(['empresa_id', 'tipo']);
+            $table->index(['empresa_id', 'uuid']); // listados por cursor ordenados por uuid (docs/rendimiento.md)
         });
         DB::statement("ALTER TABLE personas ADD CONSTRAINT personas_tipo_chk CHECK (tipo IN ('fisica','moral'))");
         DB::statement("ALTER TABLE personas ADD CONSTRAINT personas_estado_chk CHECK (estado IN ('activa','inactiva','fusionada'))");

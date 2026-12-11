@@ -254,7 +254,19 @@ final class ServicioRutas
             return [];
         }
 
-        $encargado = DB::table('cajas')->where('id', $ruta->caja_id)->value('responsable_usuario_id');
+        return self::advertenciasConEncargado($ruta, DB::table('cajas')->where('id', $ruta->caja_id)->value('responsable_usuario_id'));
+    }
+
+    /**
+     * Igual que advertencias() con el encargado de la caja ya leído (listados: se precarga en lote).
+     *
+     * @return list<array{codigo: string, mensaje: string}>
+     */
+    public static function advertenciasConEncargado(Ruta $ruta, mixed $encargado): array
+    {
+        if ($ruta->caja_id === null) {
+            return [];
+        }
 
         if ($encargado === null || $ruta->gestor_titular_id === null || (int) $encargado !== $ruta->gestor_titular_id) {
             return [['codigo' => 'gestor_distinto_encargado_caja', 'mensaje' => 'El gestor titular de la ruta no coincide con el encargado de su caja.']];

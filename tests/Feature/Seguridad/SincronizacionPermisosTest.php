@@ -73,11 +73,13 @@ it('el auditor solo lee y exporta; el cajero no administra seguridad', function 
     $auditor = CatalogoRolesBase::resolver('auditor', $todos);
     $cajero = CatalogoRolesBase::resolver('cajero', $todos);
 
-    expect(collect($auditor)->reject(fn ($p) => fnmatch(CatalogoRolesBase::AUTOSERVICIO_COMUNICACIONES, $p))
-        ->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar')))->toBeTrue()
-        ->and($auditor)->toContain('seguridad.bitacora.ver')
-        ->and($cajero)->toContain('caja.sesion.abrir')
-        ->and(collect($cajero)->filter(fn ($p) => str_starts_with($p, 'seguridad.'))->all())->toBe([]);
+    $autoservicio = fn ($p) => fnmatch(CatalogoRolesBase::AUTOSERVICIO_COMUNICACIONES, $p) || fnmatch(CatalogoRolesBase::AUTOSERVICIO_SESIONES, $p);
+
+    expect(collect($auditor)->reject($autoservicio)
+        ->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar') || $p === 'seguridad.sesion.ver_todas'))->toBeTrue()
+        ->and($auditor)->toContain('seguridad.bitacora.ver', 'seguridad.sesion.ver_todas')
+        ->and($cajero)->toContain('caja.sesion.abrir', 'seguridad.sesion.ver_propias', 'seguridad.sesion.cerrar_propias')
+        ->and(collect($cajero)->reject($autoservicio)->filter(fn ($p) => str_starts_with($p, 'seguridad.'))->all())->toBe([]);
 });
 
 it('la coordinadora de caja recibe entregas y custodia bóvedas; el cajero no', function () {
@@ -137,4 +139,88 @@ it('asigna los permisos de Rutas por rol (campo, supervisión, rotaciones, audit
     $auditor = array_values(array_filter($rol('auditor'), fn ($p) => str_starts_with($p, 'rutas.')));
     expect($auditor)->toContain('rutas.ruta.ver')
         ->and(collect($auditor)->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar')))->toBeTrue();
+});
+
+it('todos los roles base tienen el autoservicio de sesiones; solo administración cierra sesiones ajenas', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $propias = ['seguridad.sesion.ver_propias', 'seguridad.sesion.cerrar_propias', 'seguridad.sesion.eliminar_propias'];
+
+    foreach (array_keys(CatalogoRolesBase::definiciones()) as $rol) {
+        expect(CatalogoRolesBase::resolver($rol, $todos))->toContain(...$propias);
+    }
+
+    $admin = CatalogoRolesBase::resolver('administrador_empresa', $todos);
+    expect($admin)->toContain('seguridad.sesion.ver_todas', 'seguridad.sesion.cerrar_todas', 'seguridad.sesion.eliminar_todas',
+        'seguridad.usuario.dar_de_baja', 'seguridad.usuario.reactivar', 'seguridad.rol.retirar', 'seguridad.asignacion.editar');
+
+    foreach (['director', 'gerente_regional', 'gerente_sucursal', 'supervisor', 'cajero', 'gestor', 'auditor', 'cliente'] as $rol) {
+        expect(CatalogoRolesBase::resolver($rol, $todos))->not->toContain('seguridad.sesion.cerrar_todas', 'seguridad.sesion.eliminar_todas', 'seguridad.usuario.dar_de_baja');
+    }
+});
+
+it('asigna los permisos de Gastos por rol con los nombres exactos del catálogo', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $rol = fn (string $r) => CatalogoRolesBase::resolver($r, $todos);
+    $gastos = array_keys(App\Dominios\Gastos\Permisos::definiciones());
+
+    // Todos los nombres usados en el mapeo existen en el catálogo de Gastos.
+    expect(array_diff([...CatalogoRolesBase::GASTOS_SOLICITANTE, ...CatalogoRolesBase::GASTOS_AUTORIZADOR, ...CatalogoRolesBase::GASTOS_PAGADOR], $gastos))->toBe([]);
+
+    expect($rol('ejecutivo'))->toContain('gastos.gasto.crear', 'gastos.gasto.solicitar', 'gastos.gasto.comprobar', 'gastos.gasto.ver', 'gastos.comprobante.subir')
+        ->not->toContain('gastos.gasto.autorizar', 'gastos.gasto.pagar');
+    foreach (['gerente_sucursal', 'gerente_regional'] as $g) {
+        expect($rol($g))->toContain('gastos.gasto.autorizar', 'gastos.gasto.rechazar', 'gastos.gasto.ver')->not->toContain('gastos.gasto.pagar', 'gastos.catalogo.instalar');
+    }
+    foreach (['cajero', 'coordinador_caja'] as $c) {
+        expect($rol($c))->toContain('gastos.gasto.pagar')->not->toContain('gastos.gasto.autorizar');
+    }
+    foreach (['contador', 'auditor'] as $c) {
+        expect($rol($c))->toContain('gastos.gasto.ver', 'gastos.reporte.ver', 'gastos.reporte.exportar', 'gastos.gasto.exportar')
+            ->not->toContain('gastos.gasto.autorizar', 'gastos.gasto.pagar', 'gastos.categoria.crear');
+    }
+    expect($rol('administrador_empresa'))->toContain(...$gastos);
+});
+
+it('asigna los permisos de Riesgos por rol con los nombres exactos del catálogo', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $rol = fn (string $r) => CatalogoRolesBase::resolver($r, $todos);
+    $riesgos = array_keys(App\Dominios\Riesgos\Permisos::definiciones());
+
+    expect(array_diff(CatalogoRolesBase::RIESGOS_ANALISIS, $riesgos))->toBe([]);
+    foreach (['analista_credito', 'mesa_control'] as $r) {
+        expect($rol($r))->toContain('riesgos.consulta.solicitar', 'riesgos.consulta.ver', 'riesgos.evaluacion.ejecutar')
+            ->not->toContain('riesgos.proveedor.configurar', 'riesgos.politica.publicar', 'riesgos.lista.importar');
+    }
+    expect($rol('comite'))->toContain('riesgos.consulta.ver', 'riesgos.evaluacion.ver')->not->toContain('riesgos.consulta.solicitar')
+        ->and($rol('auditor'))->toContain('riesgos.consulta.ver')->not->toContain('riesgos.proveedor.configurar')
+        ->and($rol('administrador_empresa'))->toContain('riesgos.proveedor.configurar', ...$riesgos);
+});
+
+it('asigna los permisos de Créditos por rol con los nombres exactos del catálogo', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $rol = fn (string $r) => CatalogoRolesBase::resolver($r, $todos);
+    $creditos = array_keys(App\Dominios\Creditos\Permisos::definiciones());
+    $explicitos = array_filter([...CatalogoRolesBase::CREDITOS_REGIONAL, 'creditos.cliente.consultar'], fn ($p) => ! str_contains($p, '*'));
+
+    expect(array_diff($explicitos, $creditos))->toBe([])
+        ->and($rol('cliente'))->toContain('creditos.cliente.consultar')->not->toContain('creditos.credito.ver', 'creditos.cartera.ver');
+
+    foreach (['ejecutivo', 'gestor', 'gestor_volante'] as $r) {
+        expect($rol($r))->toContain('creditos.credito.ver', 'creditos.cartera.ver', 'creditos.estado_cuenta.ver', 'creditos.liquidacion.cotizar')
+            ->not->toContain('creditos.traspaso.crear', 'creditos.condonacion.solicitar', 'creditos.traspaso.autorizar');
+    }
+    foreach (['supervisor', 'gerente_sucursal'] as $r) {
+        expect($rol($r))->toContain('creditos.traspaso.crear', 'creditos.condonacion.solicitar', 'creditos.liquidacion.cotizar')
+            ->not->toContain('creditos.traspaso.autorizar', 'creditos.traspaso.ejecutar', 'creditos.condonacion.autorizar');
+    }
+    expect($rol('gerente_regional'))->toContain('creditos.traspaso.autorizar', 'creditos.traspaso.ejecutar', 'creditos.condonacion.autorizar');
+    foreach (['contador', 'auditor'] as $r) {
+        expect($rol($r))->toContain('creditos.credito.ver', 'creditos.movimiento.ver')
+            ->not->toContain('creditos.condonacion.autorizar', 'creditos.cargo.registrar', 'creditos.aplicacion.reversar');
+    }
+    expect($rol('administrador_empresa'))->toContain(...array_values(array_diff($creditos, ['creditos.cliente.consultar'])));
 });

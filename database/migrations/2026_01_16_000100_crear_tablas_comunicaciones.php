@@ -175,11 +175,14 @@ return new class extends Migration
             $table->index(['empresa_id', 'usuario_id', 'visible_en_bandeja', 'id']);
             $table->index(['empresa_id', 'programacion_id', 'persona_id', 'fecha_local']);
             $table->unique(['empresa_id', 'id']);
+            $table->index('created_at'); // retención por lotes (config/retencion.php)
             $table->foreign(['empresa_id', 'programacion_id'])->references(['empresa_id', 'id'])->on('programaciones_recordatorio')->restrictOnDelete();
         });
         DB::statement('ALTER TABLE notificaciones ADD CONSTRAINT notificaciones_destinatario_chk CHECK (usuario_id IS NOT NULL OR persona_id IS NOT NULL)');
         DB::statement("ALTER TABLE notificaciones ADD CONSTRAINT notificaciones_prioridad_chk CHECK (prioridad IN ('baja','normal','alta'))");
         DB::statement('ALTER TABLE notificaciones ADD CONSTRAINT notificaciones_bandeja_chk CHECK (NOT visible_en_bandeja OR usuario_id IS NOT NULL)');
+        // Contador de no leídas de la bandeja (BandejaControlador) sin recorrer las leídas.
+        DB::statement('CREATE INDEX notificaciones_no_leidas ON notificaciones (empresa_id, usuario_id) WHERE visible_en_bandeja AND leida_en IS NULL');
 
         Schema::create('envios_notificacion', function (Blueprint $table) {
             $table->id();
@@ -206,6 +209,7 @@ return new class extends Migration
             $table->unique(['notificacion_id', 'canal']);
             $table->index(['empresa_id', 'estado', 'programado_para']);
             $table->index(['empresa_id', 'canal', 'id']);
+            $table->index('created_at'); // retención por lotes (config/retencion.php)
             $table->foreign(['empresa_id', 'notificacion_id'])->references(['empresa_id', 'id'])->on('notificaciones')->cascadeOnDelete();
         });
         DB::statement("ALTER TABLE envios_notificacion ADD CONSTRAINT envios_canal_chk CHECK (canal IN ('push','email','sms','in_app'))");

@@ -56,6 +56,7 @@ return new class extends Migration
             $table->index(['empresa_id', 'sucursal_id', 'estado']);
             $table->index(['empresa_id', 'nodo_id']);
             $table->index(['empresa_id', 'gestor_usuario_id']);
+            $table->index(['empresa_id', 'uuid']); // listados por cursor ordenados por uuid (docs/rendimiento.md)
         });
         DB::statement("ALTER TABLE clientes ADD CONSTRAINT clientes_estado_chk CHECK (estado IN ('prospecto','activo','inactivo','bloqueado','baja'))");
 

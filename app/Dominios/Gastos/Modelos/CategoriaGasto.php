@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dominios\Gastos\Modelos;
 
 use App\Dominios\Contabilidad\Modelos\CuentaContable;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Nucleo\Dinero\CastDecimal;
 use App\Nucleo\Identificadores\TieneUuidPublico;
 use App\Nucleo\Tenancy\PerteneceAEmpresa;
@@ -30,6 +31,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property bool $iva_aplicable
  * @property BigDecimal $tasa_iva
  * @property string|null $nombre_lendus
+ * @property AlcanceAtribucionGasto|null $alcance_por_omision
  * @property bool $activa
  * @property int $orden
  * @property-read CategoriaGasto|null $padre
@@ -56,6 +58,7 @@ class CategoriaGasto extends Model
             'iva_aplicable' => 'boolean',
             'tasa_iva' => CastDecimal::class.':12',
             'activa' => 'boolean',
+            'alcance_por_omision' => AlcanceAtribucionGasto::class,
             'orden' => 'integer',
         ];
     }

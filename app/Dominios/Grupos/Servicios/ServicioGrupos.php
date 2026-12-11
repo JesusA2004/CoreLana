@@ -494,6 +494,31 @@ final class ServicioGrupos
         return IntegranteGrupo::query()->where('grupo_solidario_id', $grupo->id)->whereNull('fecha_baja')->count();
     }
 
+    /**
+     * Ubicaciones de reunión de varios grupos en una consulta (listados sin N+1).
+     *
+     * @param  list<int>  $grupoIds
+     * @return array<int, array{latitud: string, longitud: string}>
+     */
+    public function ubicaciones(array $grupoIds): array
+    {
+        if ($grupoIds === []) {
+            return [];
+        }
+
+        $filas = DB::table('grupos_solidarios')
+            ->where('empresa_id', app(ContextoEmpresa::class)->idRequerido())
+            ->whereIn('id', $grupoIds)->whereNotNull('ubicacion_reunion')
+            ->get(['id', DB::raw('ST_Y(ubicacion_reunion::geometry)::text AS lat'), DB::raw('ST_X(ubicacion_reunion::geometry)::text AS lng')]);
+
+        $resultado = [];
+        foreach ($filas as $f) {
+            $resultado[(int) $f->id] = ['latitud' => (string) $f->lat, 'longitud' => (string) $f->lng];
+        }
+
+        return $resultado;
+    }
+
     /** @return array{latitud: string, longitud: string}|null */
     public function ubicacion(GrupoSolidario $grupo): ?array
     {

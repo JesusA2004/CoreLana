@@ -8,6 +8,7 @@ use App\Dominios\Contabilidad\Acciones\InstalarCatalogoBase;
 use App\Dominios\Contabilidad\Modelos\Poliza;
 use App\Dominios\Gastos\Acciones\InstalarCatalogoGastosBase;
 use App\Dominios\Gastos\Datos\DatosGasto;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Dominios\Gastos\Modelos\CategoriaGasto;
 use App\Dominios\Gastos\Modelos\Gasto;
@@ -71,6 +72,10 @@ final class EscenarioGastos
             montoEmpleado: $extra['monto_empleado'] ?? null,
             observacion: $extra['observacion'] ?? null,
             justificacion: $extra['justificacion'] ?? null,
+            alcance: array_key_exists('alcance', $extra) ? $extra['alcance'] : AlcanceAtribucionGasto::Sucursal,
+            atribuidoUsuarioId: $extra['atribuido_usuario'] ?? null,
+            atribuidoRutaId: $extra['atribuido_ruta'] ?? null,
+            prorrateo: $extra['prorrateo'] ?? [],
         ), $solicitante);
     }
 

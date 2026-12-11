@@ -28,6 +28,7 @@ use App\Nucleo\Tenancy\ContextoEmpresa;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Spatie\Permission\PermissionRegistrar;
+use Tests\TestCase;
 
 /**
  * Ejecuta un bloque con la empresa en contexto.
@@ -151,4 +152,37 @@ function encabezadosApi(User $usuario, Empresa $empresa, ?string $identificadorD
 function olvidarAutenticacion(): void
 {
     app('auth')->forgetGuards();
+}
+
+/** Reinicia guards y la sesión en memoria entre solicitudes de una misma prueba (cookies reales). */
+function reiniciarHttp(): void
+{
+    app('auth')->forgetGuards();
+    app('session')->forgetDrivers();
+    // El guard web toma `session.store` (singleton): sin olvidarlo conservaría la sesión anterior.
+    app()->forgetInstance('session.store');
+    // El manejador de sesiones de BD toma el usuario de `auth.driver` (singleton del guard por defecto).
+    app()->forgetInstance('auth.driver');
+}
+
+/**
+ * Inicia una sesión web real (Fortify POST /login) con el driver de sesión `database` y devuelve
+ * el id de sesión para reenviarlo como cookie: $this->withCookie(config('session.cookie'), $id).
+ */
+function iniciarSesionWeb(TestCase $prueba, string $correo, string $contrasena = 'password', string $agente = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'): ?string
+{
+    config(['session.driver' => 'database']);
+    reiniciarHttp();
+
+    $respuesta = $prueba->withHeader('User-Agent', $agente)->post('/login', ['email' => $correo, 'password' => $contrasena]);
+    reiniciarHttp();
+
+    $cookie = $respuesta->getCookie(config('session.cookie'));
+
+    if ($cookie === null) {
+        return null;
+    }
+
+    // Login fallido también redirige: solo cuenta si la sesión quedó ligada a un usuario.
+    return DB::table('sessions')->where('id', $cookie->getValue())->whereNotNull('user_id')->exists() ? $cookie->getValue() : null;
 }

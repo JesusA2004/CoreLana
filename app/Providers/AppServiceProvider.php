@@ -3,7 +3,9 @@
 namespace App\Providers;
 
 use App\Dominios\Gastos\Servicios\FuenteGastosConciliables;
+use App\Dominios\Impresion\Servicios\ProveedorPlantillasTicket;
 use App\Dominios\Seguridad\Servicios\AutorizadorCoreLana;
+use App\Dominios\Sincronizacion\Contratos\ProveedorPaqueteSincronizacion;
 use App\Dominios\Tesoreria\Contratos\FuenteOperacionesConciliables;
 use App\Models\User;
 use App\Nucleo\Seguridad\Autorizador;
@@ -33,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
         // Integraciones entre dominios (contratos con etiqueta). Tesorería ya incluye sus propias
         // fuentes; aquí se registran las de OTROS dominios (Pagos, Caja, Desembolsos… al integrarse).
         $this->app->tag([FuenteGastosConciliables::class], FuenteOperacionesConciliables::ETIQUETA);
+
+        // Paquete offline: secciones aportadas por otros dominios (Sincronización trae las suyas).
+        $this->app->tag([ProveedorPlantillasTicket::class], ProveedorPaqueteSincronizacion::ETIQUETA);
     }
 
     /**

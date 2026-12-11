@@ -32,6 +32,7 @@ use LogicException;
  * @property string|null $version_cfdi
  * @property string|null $rfc_emisor_cifrado
  * @property string|null $rfc_emisor_hash
+ * @property string|null $rfc_emisor_mascara
  * @property string|null $nombre_emisor
  * @property BigDecimal|null $subtotal_cfdi
  * @property BigDecimal|null $iva_cfdi

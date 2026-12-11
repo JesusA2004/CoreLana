@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dominios\Grupos\Http\Recursos;
 
+use App\Dominios\Grupos\Datos\ConteoSexo;
 use App\Dominios\Grupos\Modelos\CicloGrupo;
 use App\Dominios\Grupos\Modelos\GrupoSolidario;
 use App\Dominios\Grupos\Modelos\IntegranteGrupo;
@@ -14,6 +15,8 @@ use App\Dominios\Organizacion\Modelos\NodoOperativo;
 use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
 use App\Models\User;
+use App\Nucleo\Rendimiento\PrecargaUuids;
+use Closure;
 
 /**
  * Serialización pública de Grupos: solo uuid (nunca ids internos), sin PII completa de integrantes
@@ -21,6 +24,44 @@ use App\Models\User;
  */
 final class PresentadorGrupos
 {
+    /** Llaves foráneas del grupo → tabla del uuid (precarga en lote para listados). */
+    private const REFERENCIAS_GRUPO = [
+        'sucursal_id' => 'sucursales', 'nodo_id' => 'nodos_operativos', 'producto_crediticio_id' => 'productos_crediticios',
+        'promotor_usuario_id' => 'users', 'coordinador_usuario_id' => 'users',
+    ];
+
+    /** @var array<int, ConteoSexo>|null */
+    private static ?array $conteos = null;
+
+    /** @var array<int, array{latitud: string, longitud: string}>|null */
+    private static ?array $ubicaciones = null;
+
+    /**
+     * Ejecuta $bloque (serialización de una página de grupos) con uuid de referencias, conteos por
+     * sexo y ubicaciones precargados en lote: número de consultas constante por página.
+     *
+     * @template R
+     *
+     * @param  iterable<GrupoSolidario>  $grupos
+     * @param  Closure(): R  $bloque
+     * @return R
+     */
+    public static function conPrecarga(iterable $grupos, Closure $bloque): mixed
+    {
+        $grupos = is_array($grupos) ? array_values($grupos) : iterator_to_array($grupos, false);
+        $ids = array_map(fn (GrupoSolidario $g) => (int) $g->id, $grupos);
+        $servicio = app(ServicioGrupos::class);
+        self::$conteos = $servicio->conteosPorSexo($ids);
+        self::$ubicaciones = $servicio->ubicaciones($ids);
+
+        try {
+            return PrecargaUuids::durante($grupos, self::REFERENCIAS_GRUPO, $bloque);
+        } finally {
+            self::$conteos = null;
+            self::$ubicaciones = null;
+        }
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -32,23 +73,23 @@ final class PresentadorGrupos
             'clave' => $g->clave,
             'nombre' => $g->nombre,
             'estado' => $g->estado->value,
-            'sucursal_uuid' => Sucursal::query()->whereKey($g->sucursal_id)->value('uuid'),
-            'nodo_uuid' => $g->nodo_id !== null ? NodoOperativo::query()->whereKey($g->nodo_id)->value('uuid') : null,
-            'producto_uuid' => $g->producto_crediticio_id !== null ? ProductoCrediticio::query()->whereKey($g->producto_crediticio_id)->value('uuid') : null,
-            'promotor_uuid' => $g->promotor_usuario_id !== null ? User::query()->whereKey($g->promotor_usuario_id)->value('uuid') : null,
-            'coordinador_uuid' => $g->coordinador_usuario_id !== null ? User::query()->whereKey($g->coordinador_usuario_id)->value('uuid') : null,
+            'sucursal_uuid' => PrecargaUuids::uuid('sucursales', $g->sucursal_id, fn () => Sucursal::query()->whereKey($g->sucursal_id)->value('uuid')),
+            'nodo_uuid' => PrecargaUuids::uuid('nodos_operativos', $g->nodo_id, fn () => NodoOperativo::query()->whereKey($g->nodo_id)->value('uuid')),
+            'producto_uuid' => PrecargaUuids::uuid('productos_crediticios', $g->producto_crediticio_id, fn () => ProductoCrediticio::query()->whereKey($g->producto_crediticio_id)->value('uuid')),
+            'promotor_uuid' => PrecargaUuids::uuid('users', $g->promotor_usuario_id, fn () => User::query()->whereKey($g->promotor_usuario_id)->value('uuid')),
+            'coordinador_uuid' => PrecargaUuids::uuid('users', $g->coordinador_usuario_id, fn () => User::query()->whereKey($g->coordinador_usuario_id)->value('uuid')),
             'reunion' => [
                 'dia' => $g->dia_reunion,
                 'hora' => $g->hora_reunion !== null ? substr($g->hora_reunion, 0, 5) : null,
                 'lugar' => $g->lugar_reunion,
-                'ubicacion' => $servicio->ubicacion($g),
+                'ubicacion' => self::$ubicaciones !== null ? (self::$ubicaciones[$g->id] ?? null) : $servicio->ubicacion($g),
             ],
             'ciclo_actual' => $g->ciclo_actual,
             'fecha_formacion' => $g->fecha_formacion->toDateString(),
             'fecha_disolucion' => $g->fecha_disolucion?->toDateString(),
             'garantia_solidaria' => $g->garantia_solidaria,
             'garantia_cruzada' => $g->garantia_cruzada,
-            'integrantes' => $servicio->conteoPorSexo($g)->aArreglo(),
+            'integrantes' => (self::$conteos !== null ? (self::$conteos[$g->id] ?? new ConteoSexo(0, 0, 0, 0)) : $servicio->conteoPorSexo($g))->aArreglo(),
         ];
         if ($detalle) {
             $datos['integrantes_activas'] = IntegranteGrupo::query()->with(['persona', 'cliente'])

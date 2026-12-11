@@ -30,6 +30,8 @@ final class ServicioGastosRecurrentes
         private readonly ServicioGastos $gastos,
         private readonly Auditoria $auditoria,
         private readonly ConfiguracionGastos $configuracion,
+        private readonly ServicioCatalogosGasto $catalogos,
+        private readonly AtribucionGastos $atribucion,
     ) {}
 
     /**
@@ -152,6 +154,9 @@ final class ServicioGastosRecurrentes
             proveedorId: $p->proveedor_id,
             cuentaBancariaId: $p->cuenta_bancaria_id,
             moneda: $p->moneda,
+            alcance: $p->alcance_atribucion,
+            atribuidoUsuarioId: $p->atribuido_usuario_id,
+            atribuidoRutaId: $p->atribuido_ruta_id,
         );
     }
 
@@ -167,8 +172,16 @@ final class ServicioGastosRecurrentes
         if (! $categoria->iva_aplicable && ! $d->iva->isZero()) {
             throw new ErrorGasto('iva_no_aplicable', "La categoría {$categoria->clave} no admite IVA.");
         }
+        if ($d->prorrateo !== []) {
+            throw new ErrorGasto('prorrateo_no_soportado', 'Las plantillas recurrentes no admiten prorrateo: atribuya a un colaborador, ruta o unidad.');
+        }
+        // Valida la atribución como lo hará cada borrador generado.
+        $this->atribucion->asignar(new Gasto(['sucursal_id' => $d->sucursalId]), $d, $this->catalogos->resolver($categoria)['alcance']);
         $periodicidad = PeriodicidadGasto::from($programa['periodicidad']);
         $p->fill([
+            'alcance_atribucion' => $d->alcance,
+            'atribuido_usuario_id' => $d->atribuidoUsuarioId,
+            'atribuido_ruta_id' => $d->atribuidoRutaId,
             'nombre' => $programa['nombre'],
             'categoria_id' => $d->categoriaId,
             'proveedor_id' => $d->proveedorId,

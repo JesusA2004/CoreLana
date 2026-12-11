@@ -110,12 +110,13 @@ it('un token revocado (logout) es rechazado', function () {
 });
 
 it('lista y revoca sesiones propias, pero no las de otro usuario', function () {
+    usuarioConPermisos($this->empresa, ['seguridad.sesion.ver_propias', 'seguridad.sesion.cerrar_propias'], usuario: $this->usuario);
     $t1 = tokenApi($this->usuario, $this->empresa, 'equipo-uno-1234567890');
     tokenApi($this->usuario, $this->empresa, 'equipo-dos-1234567890');
     olvidarAutenticacion();
 
     $sesiones = $this->withToken($t1)->getJson('/api/v1/autenticacion/sesiones')->assertOk()->assertJsonCount(2, 'data')->json('data');
-    $otra = collect($sesiones)->firstWhere('actual', false);
+    $otra = collect($sesiones)->firstWhere('es_actual', false);
 
     $this->withToken($t1)->deleteJson('/api/v1/autenticacion/sesiones/'.$otra['uuid'])->assertNoContent();
     expect($this->usuario->tokens()->count())->toBe(1);

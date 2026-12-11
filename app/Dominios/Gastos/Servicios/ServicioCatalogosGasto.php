@@ -7,6 +7,7 @@ namespace App\Dominios\Gastos\Servicios;
 use App\Dominios\Contabilidad\Enums\TipoCuenta;
 use App\Dominios\Contabilidad\Modelos\CatalogoContable;
 use App\Dominios\Contabilidad\Modelos\CuentaContable;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\TipoKpiGasto;
 use App\Dominios\Gastos\Excepciones\ErrorGasto;
 use App\Dominios\Gastos\Modelos\CategoriaGasto;
@@ -125,18 +126,20 @@ final class ServicioCatalogosGasto
     /**
      * Clasificación y cuenta efectivas (heredadas del ancestro más cercano que las defina) y la raíz.
      *
-     * @return array{clasificacion_id: int, cuenta_contable_id: int|null, raiz: CategoriaGasto}
+     * @return array{clasificacion_id: int, cuenta_contable_id: int|null, alcance: AlcanceAtribucionGasto|null, raiz: CategoriaGasto}
      */
     public function resolver(CategoriaGasto $categoria): array
     {
         $clasificacion = null;
         $cuenta = null;
+        $alcance = null;
         $actual = $categoria;
         $vistos = [];
         while (true) {
             $vistos[$actual->id] = true;
             $clasificacion ??= $actual->clasificacion_id;
             $cuenta ??= $actual->cuenta_contable_id;
+            $alcance ??= $actual->alcance_por_omision;
             if ($actual->padre_id === null || isset($vistos[$actual->padre_id])) {
                 break;
             }
@@ -147,7 +150,7 @@ final class ServicioCatalogosGasto
             throw new ErrorGasto('categoria_sin_clasificacion', "La categoría {$categoria->clave} no tiene clasificación KPI (ni sus ancestros).");
         }
 
-        return ['clasificacion_id' => $clasificacion, 'cuenta_contable_id' => $cuenta, 'raiz' => $actual];
+        return ['clasificacion_id' => $clasificacion, 'cuenta_contable_id' => $cuenta, 'alcance' => $alcance, 'raiz' => $actual];
     }
 
     /**
@@ -164,6 +167,9 @@ final class ServicioCatalogosGasto
             if (array_key_exists($campo, $datos)) {
                 $categoria->setAttribute($campo, $datos[$campo] === null ? null : Decimal::desdeEntrada($datos[$campo]));
             }
+        }
+        if (array_key_exists('alcance_por_omision', $datos)) {
+            $categoria->alcance_por_omision = $datos['alcance_por_omision'] === null ? null : AlcanceAtribucionGasto::from((string) $datos['alcance_por_omision']);
         }
         if (array_key_exists('tasa_iva', $datos) && $datos['tasa_iva'] !== null) {
             $categoria->tasa_iva = Decimal::desdeEntrada($datos['tasa_iva']);

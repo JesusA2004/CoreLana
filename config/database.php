@@ -110,6 +110,14 @@ return [
             'dont_drop' => ['spatial_ref_sys'],
             // Con PgBouncer en modo transacción no hay prepared statements de servidor.
             'options' => env('DB_PGBOUNCER', false) ? [PDO::ATTR_EMULATE_PREPARES => true] : [],
+            'pgbouncer' => (bool) env('DB_PGBOUNCER', false),
+            // Límites por sesión (App\Dominios\Auditoria\Escuchas\AplicarLimitesConexion, docs/rendimiento.md).
+            'limites' => [
+                'statement_timeout_ms' => (int) env('DB_STATEMENT_TIMEOUT_MS', 30000),
+                'lock_timeout_ms' => (int) env('DB_LOCK_TIMEOUT_MS', 10000),
+                'idle_in_transaction_ms' => (int) env('DB_IDLE_TX_TIMEOUT_MS', 60000),
+                'aplicar_en_consola' => (bool) env('DB_LIMITES_EN_CONSOLA', false),
+            ],
         ],
 
         // Conexión de solo lectura para reportes masivos y analítica.
@@ -128,6 +136,13 @@ return [
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
             'options' => env('DB_PGBOUNCER', false) ? [PDO::ATTR_EMULATE_PREPARES => true] : [],
+            'pgbouncer' => (bool) env('DB_PGBOUNCER', false),
+            'limites' => [
+                'statement_timeout_ms' => (int) env('DB_REPORTES_STATEMENT_TIMEOUT_MS', 900000),
+                'lock_timeout_ms' => 10000,
+                'idle_in_transaction_ms' => 300000,
+                'aplicar_en_consola' => true,
+            ],
         ],
 
         'sqlsrv' => [

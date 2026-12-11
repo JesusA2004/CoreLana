@@ -18,8 +18,9 @@ Route::prefix('autenticacion')->name('autenticacion.')->group(function () {
     Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])->group(function () {
         Route::delete('token', [ControladorTokens::class, 'cerrar'])->name('token.cerrar');
         Route::post('token/empresa', [ControladorTokens::class, 'cambiarEmpresa'])->middleware('throttle:20,1')->name('token.cambiar_empresa');
-        Route::get('sesiones', [ControladorSesiones::class, 'listar'])->name('sesiones.listar');
-        Route::delete('sesiones/{sesion}', [ControladorSesiones::class, 'revocar'])->whereUuid('sesion')->name('sesiones.revocar');
+        // Compatibilidad con las apps: equivalen a GET /seguridad/sesiones y POST /seguridad/sesiones/{uuid}/cerrar.
+        Route::get('sesiones', [ControladorSesiones::class, 'listarPropias'])->name('sesiones.listar');
+        Route::delete('sesiones/{sesion}', [ControladorSesiones::class, 'cerrarPropia'])->whereUuid('sesion')->name('sesiones.revocar');
     });
 });
 

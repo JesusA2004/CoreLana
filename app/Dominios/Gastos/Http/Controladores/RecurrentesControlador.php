@@ -6,6 +6,7 @@ namespace App\Dominios\Gastos\Http\Controladores;
 
 use App\Dominios\Contabilidad\Modelos\CentroCosto;
 use App\Dominios\Gastos\Datos\DatosGasto;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Dominios\Gastos\Enums\PeriodicidadGasto;
 use App\Dominios\Gastos\Excepciones\ErrorGasto;
@@ -19,6 +20,7 @@ use App\Dominios\Gastos\Permisos;
 use App\Dominios\Gastos\Servicios\ServicioGastosRecurrentes;
 use App\Dominios\Organizacion\Modelos\NodoOperativo;
 use App\Dominios\Organizacion\Modelos\Sucursal;
+use App\Dominios\Rutas\Modelos\Ruta;
 use App\Dominios\Tesoreria\Modelos\CuentaBancaria;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -95,6 +97,9 @@ final class RecurrentesControlador extends ControladorGastos
             'centro_costo' => ['nullable', 'uuid'],
             'proveedor' => ['nullable', 'uuid'],
             'cuenta_bancaria' => ['nullable', 'uuid'],
+            'alcance_atribucion' => ['nullable', Rule::enum(AlcanceAtribucionGasto::class)],
+            'atribuido_usuario' => ['nullable', 'uuid'],
+            'atribuido_ruta' => ['nullable', 'uuid'],
         ];
     }
 
@@ -128,6 +133,9 @@ final class RecurrentesControlador extends ControladorGastos
                 centroCostoId: $id(CentroCosto::class, $e['centro_costo'] ?? null, 'centro_costo'),
                 proveedorId: $id(ProveedorGasto::class, $e['proveedor'] ?? null, 'proveedor'),
                 cuentaBancariaId: $id(CuentaBancaria::class, $e['cuenta_bancaria'] ?? null, 'cuenta_bancaria'),
+                alcance: isset($e['alcance_atribucion']) ? AlcanceAtribucionGasto::from((string) $e['alcance_atribucion']) : null,
+                atribuidoUsuarioId: $id(User::class, $e['atribuido_usuario'] ?? null, 'atribuido_usuario'),
+                atribuidoRutaId: $id(Ruta::class, $e['atribuido_ruta'] ?? null, 'atribuido_ruta'),
             );
         } catch (InvalidArgumentException $ex) {
             throw new ErrorGasto('datos_invalidos', $ex->getMessage());

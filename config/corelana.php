@@ -29,5 +29,7 @@ return [
     'auditoria' => [
         // Meses hacia adelante para crear particiones de bitacoras_auditoria.
         'meses_particiones_futuras' => 3,
+        // Consulta de bitácora: rango máximo de fechas (fuerza la poda de particiones).
+        'rango_maximo_dias' => (int) env('CORELANA_AUDITORIA_RANGO_MAXIMO_DIAS', 93),
     ],
 ];

@@ -1,7 +1,7 @@
 <?php
 
+use App\Nucleo\Auditoria\ParticionesAuditoria;
 use App\Nucleo\Outbox\RelevoOutbox;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
@@ -31,26 +31,9 @@ Artisan::command('corelana:outbox:publicar {--lote=} {--continuo}', function (Re
 
 Artisan::command('corelana:auditoria:particiones {--meses=}', function () {
     $meses = (int) ($this->option('meses') ?: config('corelana.auditoria.meses_particiones_futuras'));
-    $inicio = Carbon::now()->startOfMonth();
 
-    for ($i = 0; $i <= $meses; $i++) {
-        $desde = $inicio->copy()->addMonths($i);
-        $hasta = $desde->copy()->addMonth();
-        $nombre = 'bitacoras_auditoria_'.$desde->format('Y_m');
-
-        $existe = DB::selectOne('SELECT to_regclass(?) AS t', [$nombre])->t !== null;
-        if ($existe) {
-            continue;
-        }
-
-        // Nota: si la partición DEFAULT ya contiene filas del rango, PostgreSQL rechaza
-        // la creación; en ese caso se debe mover esas filas (ver docs/runbooks/auditoria.md).
-        DB::statement(sprintf(
-            "CREATE TABLE %s PARTITION OF bitacoras_auditoria FOR VALUES FROM ('%s') TO ('%s')",
-            $nombre,
-            $desde->toDateString(),
-            $hasta->toDateString(),
-        ));
+    // ParticionesAuditoria maneja también las filas que hayan caído en la partición DEFAULT.
+    foreach (app(ParticionesAuditoria::class)->crear($meses) as $nombre) {
         $this->info("Partición creada: {$nombre}");
     }
 })->purpose('Crea particiones mensuales futuras de la bitácora de auditoría');
@@ -66,7 +49,7 @@ Artisan::command('corelana:idempotencia:purgar', function () {
 
 Schedule::command('corelana:outbox:publicar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:auditoria:particiones')->daily()->onOneServer();
-Schedule::command('corelana:idempotencia:purgar')->hourly()->withoutOverlapping()->onOneServer();
+// La purga de claves de idempotencia la hace la política de retención (corelana:retencion:ejecutar).
 
 // Rutas y campo: particiones mensuales de puntos_rastreo + retención (minimización de datos).
 Schedule::command('corelana:rutas:particiones --depurar')->daily()->onOneServer();
@@ -80,6 +63,22 @@ Schedule::command('corelana:riesgos:alertas --todas')->dailyAt('05:00')->without
 // Gastos: borradores de gastos recurrentes (idempotente por plantilla y periodo).
 Schedule::command('corelana:gastos:generar-recurrentes')->dailyAt('05:00')->withoutOverlapping()->onOneServer();
 
+// Sincronización: reintento de operaciones offline recibidas que quedaron sin aplicar.
+Schedule::command('corelana:sincronizacion:reprocesar')->everyFiveMinutes()->withoutOverlapping()->onOneServer();
+
+// Cortes y reportes: despacho con límite de concurrencia, expiración de archivos, particiones de
+// snapshots y cierre diario de cortes (lo registrado después del cierre va al siguiente corte).
+Schedule::command('corelana:reportes:despachar')->everyMinute()->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:reportes:limpiar-expirados')->hourly()->onOneServer();
+Schedule::command('corelana:reportes:particiones --meses=3')->monthlyOn(1, '01:00')->onOneServer();
+Schedule::command('corelana:cortes:cerrar --tipo=cartera,cobranza')->dailyAt('00:30')->withoutOverlapping()->onOneServer();
+
 // Comunicaciones: recordatorios programados (idempotentes por ocurrencia) y reintento de envíos diferidos.
 Schedule::command('corelana:recordatorios:ejecutar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:notificaciones:despachar-pendientes')->everyTenMinutes()->withoutOverlapping()->onOneServer();
+
+// Retención de datos (docs/retencion-datos.md): depuración por lotes de tablas operativas y archivo
+// mensual de particiones antiguas de auditoría (exporta + verifica + DETACH/DROP; nunca borra filas).
+// Horario de bajo tráfico en la zona de operación.
+Schedule::command('corelana:retencion:ejecutar --ejecutar')->dailyAt('03:30')->timezone('America/Mexico_City')->withoutOverlapping(180)->onOneServer();
+Schedule::command('corelana:auditoria:archivar --ejecutar')->monthlyOn(3, '04:00')->timezone('America/Mexico_City')->withoutOverlapping(360)->onOneServer();

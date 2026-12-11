@@ -139,6 +139,7 @@ final class ServicioComprobantesGasto
             'version_cfdi' => $cfdi['version'],
             'rfc_emisor_cifrado' => $cfdi['rfc_emisor'],
             'rfc_emisor_hash' => $hashEmisor,
+            'rfc_emisor_mascara' => ServicioCatalogosGasto::enmascararRfc($cfdi['rfc_emisor']),
             'nombre_emisor' => $cfdi['nombre_emisor'],
             'subtotal_cfdi' => $cfdi['subtotal'],
             'iva_cfdi' => $cfdi['iva'],

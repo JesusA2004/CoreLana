@@ -8,6 +8,7 @@ use App\Dominios\Riesgos\Enums\EstadoCoincidencia;
 use App\Dominios\Riesgos\Modelos\CoincidenciaLista;
 use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\RevisionCoincidencias;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -32,7 +33,7 @@ final class CoincidenciasControlador extends ControladorRiesgos
             ->orderByDesc('similitud')->orderByDesc('id')->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (CoincidenciaLista $c) => Presentador::coincidencia($c))->all(),
+            'data' => PrecargaUuids::lista($pagina->items(), ['bloqueo_persona_id' => 'bloqueos_personas'], fn (CoincidenciaLista $c) => Presentador::coincidencia($c)),
             'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
         ]);
     }

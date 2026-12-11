@@ -13,14 +13,14 @@ use App\Dominios\Originacion\Permisos;
 use App\Dominios\Personas\Modelos\Persona;
 use App\Dominios\Productos\Http\Solicitudes\DecimalCadena;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Validation\Rule;
 
 final class ProspectosControlador extends ControladorOriginacion
 {
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
         $this->autorizar($request, Permisos::PROSPECTO_VER);
         $f = $request->validate([
@@ -37,7 +37,9 @@ final class ProspectosControlador extends ControladorOriginacion
             ->when(isset($f['sucursal']), fn ($q) => $q->where('sucursal_id', $this->id(Sucursal::class, $f['sucursal'], 'sucursal')))
             ->orderByDesc('id');
 
-        return ProspectoRecurso::collection($q->cursorPaginate($this->porPagina($request)));
+        $pagina = $q->cursorPaginate($this->porPagina($request));
+
+        return PrecargaUuids::durante($pagina->items(), ['asignado_usuario_id' => 'users'], fn () => ProspectoRecurso::collection($pagina)->response($request));
     }
 
     public function store(Request $request, GestionarProspectos $accion): JsonResponse

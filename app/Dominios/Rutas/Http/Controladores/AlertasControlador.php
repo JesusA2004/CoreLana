@@ -50,7 +50,7 @@ final class AlertasControlador extends ControladorDominioRutas
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (AlertaGeocerca $a) => P::alerta($a))->all(),
+            'data' => P::lista($pagina->items(), fn (AlertaGeocerca $a) => P::alerta($a)),
             'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
         ]);
     }

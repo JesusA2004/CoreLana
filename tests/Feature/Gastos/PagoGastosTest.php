@@ -53,6 +53,7 @@ it('paga en efectivo: egreso autorizado en la caja propia del cajero con el gere
     $mov = MovimientoCaja::query()->findOrFail($pagado->movimiento_caja_id);
     expect($pagado->estado)->toBe(EstadoGasto::Pagado)
         ->and($pagado->sesion_caja_id)->toBe($this->sesion->id)
+        ->and($pagado->caja_id)->toBe($this->caja->id)
         ->and($mov->tipo)->toBe(TipoMovimientoCaja::EgresoAutorizado)
         ->and((string) $mov->monto)->toBe('1160.00')
         ->and($mov->origen_tipo)->toBe('gasto')

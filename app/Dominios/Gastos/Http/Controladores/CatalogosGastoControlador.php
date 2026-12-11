@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dominios\Gastos\Http\Controladores;
 
 use App\Dominios\Gastos\Acciones\InstalarCatalogoGastosBase;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\TipoKpiGasto;
 use App\Dominios\Gastos\Http\Recursos\CategoriaGastoRecurso;
 use App\Dominios\Gastos\Http\Recursos\ClasificacionGastoRecurso;
@@ -128,6 +129,7 @@ final class CatalogosGastoControlador extends ControladorGastos
             'iva_aplicable' => ['sometimes', 'boolean'],
             'tasa_iva' => ['nullable', 'string', 'regex:/^0(\.\d{1,12})?$/'],
             'nombre_lendus' => ['nullable', 'string', 'max:150'],
+            'alcance_por_omision' => ['nullable', Rule::enum(AlcanceAtribucionGasto::class)],
             'orden' => ['sometimes', 'integer', 'between:0,32000'],
         ];
     }

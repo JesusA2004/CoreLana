@@ -42,7 +42,7 @@ final class CoberturasControlador extends ControladorDominioRutas
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
         return response()->json([
-            'data' => collect($pagina->items())->map(fn (CoberturaRuta $c) => P::cobertura($c))->all(),
+            'data' => P::lista($pagina->items(), fn (CoberturaRuta $c) => P::cobertura($c)),
             'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
         ]);
     }

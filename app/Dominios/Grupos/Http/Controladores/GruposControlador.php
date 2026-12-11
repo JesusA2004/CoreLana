@@ -55,7 +55,7 @@ final class GruposControlador
         private readonly ServicioGrupos $servicio,
     ) {}
 
-    public function index(Request $request): AnonymousResourceCollection
+    public function index(Request $request): JsonResponse
     {
         $filtros = $request->validate([
             'sucursal_uuid' => ['nullable', 'uuid'],
@@ -75,7 +75,8 @@ final class GruposControlador
             ->orderBy('id')
             ->cursorPaginate(max(1, min(100, (int) ($filtros['por_pagina'] ?? 25))));
 
-        return GrupoRecurso::collection($grupos);
+        // Serializa dentro de la precarga (uuid, conteos y ubicaciones en lote: sin N+1).
+        return PresentadorGrupos::conPrecarga($grupos->items(), fn () => GrupoRecurso::collection($grupos)->response($request));
     }
 
     public function show(Request $request, string $grupo): JsonResponse

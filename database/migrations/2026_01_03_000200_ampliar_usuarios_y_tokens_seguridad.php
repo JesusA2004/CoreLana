@@ -20,6 +20,9 @@ return new class extends Migration
             $table->timestampTz('bloqueado_en')->nullable();
             $table->string('motivo_bloqueo', 300)->nullable();
             $table->timestampTz('ultimo_acceso_en')->nullable();
+            $table->timestampTz('dado_de_baja_en')->nullable()
+                ->comment('Baja total (sin acceso a ninguna empresa). Implica bloqueado_en; solo se revierte con seguridad.usuario.reactivar');
+            $table->string('motivo_baja', 300)->nullable();
         });
         DB::statement('ALTER TABLE users ADD COLUMN uuid uuid NOT NULL DEFAULT uuidv7()');
         DB::statement('ALTER TABLE users ADD CONSTRAINT users_uuid_unique UNIQUE (uuid)');
@@ -40,7 +43,7 @@ return new class extends Migration
             $table->dropColumn('uuid');
         });
         Schema::table('users', function (Blueprint $table) {
-            $table->dropColumn(['uuid', 'es_superadministrador', 'bloqueado_en', 'motivo_bloqueo', 'ultimo_acceso_en']);
+            $table->dropColumn(['uuid', 'es_superadministrador', 'bloqueado_en', 'motivo_bloqueo', 'ultimo_acceso_en', 'dado_de_baja_en', 'motivo_baja']);
         });
     }
 };

@@ -13,6 +13,7 @@ use App\Dominios\Originacion\Modelos\ResultadoReglaEvaluacion;
 use App\Dominios\Originacion\Modelos\VerificacionSolicitud;
 use App\Dominios\Originacion\Modelos\VisitaInvestigacion;
 use App\Models\User;
+use App\Nucleo\Rendimiento\PrecargaUuids;
 use Brick\Math\BigDecimal;
 
 /**
@@ -32,9 +33,7 @@ final class Presentador
             return null;
         }
 
-        $uuid = User::query()->whereKey($id)->value('uuid');
-
-        return $uuid === null ? null : (string) $uuid;
+        return PrecargaUuids::uuid('users', $id, fn () => User::query()->whereKey($id)->value('uuid'));
     }
 
     /**

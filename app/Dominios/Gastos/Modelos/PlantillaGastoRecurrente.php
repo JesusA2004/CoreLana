@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dominios\Gastos\Modelos;
 
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\MedioPagoGasto;
 use App\Dominios\Gastos\Enums\PeriodicidadGasto;
 use App\Nucleo\Dinero\CastDecimal;
@@ -33,6 +34,9 @@ use Illuminate\Database\Eloquent\Model;
  * @property MedioPagoGasto $medio_pago
  * @property int|null $cuenta_bancaria_id
  * @property int $responsable_id
+ * @property AlcanceAtribucionGasto|null $alcance_atribucion
+ * @property int|null $atribuido_usuario_id
+ * @property int|null $atribuido_ruta_id
  * @property PeriodicidadGasto $periodicidad
  * @property int $dia
  * @property CarbonImmutable $vigente_desde
@@ -63,6 +67,9 @@ class PlantillaGastoRecurrente extends Model
             'medio_pago' => MedioPagoGasto::class,
             'cuenta_bancaria_id' => 'integer',
             'responsable_id' => 'integer',
+            'alcance_atribucion' => AlcanceAtribucionGasto::class,
+            'atribuido_usuario_id' => 'integer',
+            'atribuido_ruta_id' => 'integer',
             'periodicidad' => PeriodicidadGasto::class,
             'dia' => 'integer',
             'vigente_desde' => 'immutable_date',

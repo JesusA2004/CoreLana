@@ -34,6 +34,7 @@ final class CategoriaGastoRecurso extends JsonResource
             'iva_aplicable' => $c->iva_aplicable,
             'tasa_iva' => (string) $c->tasa_iva,
             'nombre_lendus' => $c->nombre_lendus,
+            'alcance_por_omision' => $c->alcance_por_omision?->value,
             'activa' => $c->activa,
             'orden' => $c->orden,
         ];

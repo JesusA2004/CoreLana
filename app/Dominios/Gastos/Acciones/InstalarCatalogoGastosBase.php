@@ -6,6 +6,7 @@ namespace App\Dominios\Gastos\Acciones;
 
 use App\Dominios\Contabilidad\Modelos\CatalogoContable;
 use App\Dominios\Contabilidad\Modelos\CuentaContable;
+use App\Dominios\Gastos\Enums\AlcanceAtribucionGasto;
 use App\Dominios\Gastos\Enums\TipoKpiGasto;
 use App\Dominios\Gastos\Modelos\CategoriaGasto;
 use App\Dominios\Gastos\Modelos\ClasificacionGasto;
@@ -71,6 +72,25 @@ final class InstalarCatalogoGastosBase
         'envio_utilidad_corporativo' => ['Envío de utilidad a corporativo', 'excedente_corporativo', false, null],
     ];
 
+    /**
+     * Atribución sugerida por categoría (las subcategorías sin valor heredan la del padre).
+     *
+     * @var array<string, AlcanceAtribucionGasto>
+     */
+    public const ALCANCES_POR_OMISION = [
+        'pagos_servicios' => AlcanceAtribucionGasto::Sucursal,
+        'protocolares' => AlcanceAtribucionGasto::Sucursal,
+        'emergentes' => AlcanceAtribucionGasto::Sucursal,
+        'deducciones' => AlcanceAtribucionGasto::Individual,
+        'gastos_operativos' => AlcanceAtribucionGasto::Sucursal,
+        'combustible' => AlcanceAtribucionGasto::Individual,
+        'viaticos' => AlcanceAtribucionGasto::Individual,
+        'polizas' => AlcanceAtribucionGasto::Sucursal,
+        'nomina_capital_humano' => AlcanceAtribucionGasto::Individual,
+        'prestamos_intersucursales' => AlcanceAtribucionGasto::Sucursal,
+        'envio_utilidad_corporativo' => AlcanceAtribucionGasto::Empresa,
+    ];
+
     public function __construct(
         private readonly InstalarReglasContablesGastos $reglas,
         private readonly Auditoria $auditoria,
@@ -118,6 +138,7 @@ final class InstalarCatalogoGastosBase
                         'clasificacion_id' => $clasificacion !== null ? ($clasificaciones[$clasificacion] ?? null) : null,
                         'cuenta_contable_id' => $padre === null ? $cuentaGasto : null,
                         'requiere_comprobante' => $comprobante,
+                        'alcance_por_omision' => self::ALCANCES_POR_OMISION[$clave] ?? null,
                         'iva_aplicable' => $comprobante,
                         'orden' => $orden,
                     ]);
