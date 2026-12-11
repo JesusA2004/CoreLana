@@ -51,7 +51,9 @@ use Illuminate\Support\Facades\DB;
  *  - Movimiento tipo recalculo (operacion reestructura, origen reestructura/uuid) con ajustes (−saldo) en
  *    lo reemplazado y cargos de lo nuevo: Σ detalles = proyección (VerificadorIntegridad).
  *  - El estado NO cambia (cartera vencida reestructurada sigue vencida hasta pago sostenido, criterio CNBV);
- *    subestatus = reestructurado. Contabilidad: reestructura.capitalizada (capitalización de intereses).
+ *    subestatus = reestructurado y se abre la observación de pago sostenido (ServicioPagoSostenido).
+ *  - Devengo: la cuota en curso reemplazada se congela en F y la primera cuota nueva hereda lo devengado
+ *    (ConciliadorDevengo): el periodo partido se devenga una sola vez. Contabilidad: reestructura.capitalizada (capitalización de intereses).
  */
 final class ReestructuradorCredito
 {
@@ -66,6 +68,8 @@ final class ReestructuradorCredito
         private readonly ServicioCredito $creditos,
         private readonly Auditoria $auditoria,
         private readonly Outbox $outbox,
+        private readonly ConciliadorDevengo $devengo,
+        private readonly ServicioPagoSostenido $pagoSostenido,
     ) {}
 
     /** Proyección de lectura (no asienta nada; el moratorio pendiente se suma a los vencidos). */
@@ -326,6 +330,9 @@ final class ReestructuradorCredito
                 autorizadoPor: $d->autorizadoPor?->id,
                 metadatos: ['version_condiciones_uuid' => $nueva->uuid, 'resultado' => $resultado],
             ), $renglones);
+            // Devengo: la cuota en curso reemplazada quedó congelada en F (LibroCredito); la primera cuota
+            // nueva hereda lo devengado hasta F y solo devenga el resto (sin doble conteo ni huecos).
+            $this->devengo->heredar($cuotaUno->id, $p->cuotasReemplazadas, $p->fecha);
 
             $credito->forceFill([
                 'version_condiciones_vigente_id' => $nueva->id,
@@ -335,6 +342,9 @@ final class ReestructuradorCredito
             ])->save();
             $hoy = $this->libro->fechaReferencia($credito);
             $this->libro->recalcularSaldos($credito, $p->fecha->greaterThan($hoy) ? $p->fecha : $hoy, $p->fecha);
+            $this->devengo->conciliar($credito, $movimiento->uuid);
+            // Pago sostenido (CNBV): observación desde la fecha efectiva de la reestructura.
+            $this->pagoSostenido->iniciar($credito, 'reestructura', $p->fecha, $d->origenUuid);
 
             $sufijo = $p->carteraVencida ? '_vencido' : '';
             $poliza = $this->contabilizador->contabilizar($credito, self::EVENTO_CAPITALIZACION, $movimiento->uuid, $p->fecha, [

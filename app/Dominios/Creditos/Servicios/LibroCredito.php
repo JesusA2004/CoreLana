@@ -45,6 +45,7 @@ final class LibroCredito
     public function __construct(
         private readonly FechaNegocio $fechas,
         private readonly CotizadorCredito $cotizador,
+        private readonly ConciliadorDevengo $devengo,
     ) {}
 
     public function bloquear(string $creditoUuid): Credito
@@ -96,6 +97,31 @@ final class LibroCredito
 
         $diasAtraso = SaldoCredito::query()->where('credito_id', $credito->id)->value('dias_atraso');
 
+        // Devengo: un ajuste sobre el interés ordinario (reemplazo de calendario, liquidación anticipada,
+        // capitalización) congela su devengo en la fecha valor; el reverso restaura lo congelado.
+        $metadatos = $d->metadatos;
+        if ($d->movimientoReversadoId !== null) {
+            /** @var MovimientoCredito|null $original */
+            $original = MovimientoCredito::query()->find($d->movimientoReversadoId);
+            $previos = $original?->metadatos['devengo_congelado'] ?? null;
+            if (is_array($previos) && $previos !== []) {
+                $this->devengo->restaurar($previos);
+            }
+        } else {
+            $congelados = [];
+            foreach ($renglones as $r) {
+                if ($r->efecto === 'ajuste' && $r->concepto !== null && $r->concepto->categoria === CategoriaConcepto::InteresOrdinario && ! isset($congelados[$r->concepto->id])) {
+                    $previo = $this->devengo->congelar($r->concepto->id, $d->fechaValor);
+                    if ($previo !== null) {
+                        $congelados[$r->concepto->id] = $previo;
+                    }
+                }
+            }
+            if ($congelados !== []) {
+                $metadatos = ($metadatos ?? []) + ['devengo_congelado' => $congelados];
+            }
+        }
+
         /** @var MovimientoCredito $movimiento */
         $movimiento = MovimientoCredito::query()->create([
             'credito_id' => $credito->id,
@@ -119,7 +145,7 @@ final class LibroCredito
             'motivo' => $d->motivo !== null ? mb_substr($d->motivo, 0, 500) : null,
             'autorizado_por' => $d->autorizadoPor,
             'dias_atraso_contrato' => $diasAtraso !== null ? (int) $diasAtraso : null,
-            'metadatos' => $d->metadatos,
+            'metadatos' => $metadatos,
         ]);
 
         $filas = [];

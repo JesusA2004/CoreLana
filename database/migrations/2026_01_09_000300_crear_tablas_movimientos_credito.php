@@ -15,15 +15,17 @@ use Illuminate\Support\Facades\Schema;
  *    original (movimiento_reversado_id único: un original se reversa a lo más una vez).
  *  - detalles_movimiento_credito: renglón por cuota × concepto con importe CON SIGNO (los reversos
  *    llevan el importe negado). Σ detalles por concepto y efecto = proyección en conceptos_cuota.
- *  - devengos: interés ordinario devengado por crédito y día (escala 12), idempotente por
- *    (crédito, fecha, tipo).
+ *  - devengos: interés ordinario devengado por crédito, cuota y día (escala 12). origen «diario»:
+ *    una fila por cuota y día (UNIQUE parcial); origen «ajuste»: compensación (con signo) que lleva el
+ *    devengado al objetivo tras un reemplazo de calendario, una liquidación o un movimiento con fecha
+ *    valor anterior a lo ya devengado (ConciliadorDevengo). Nunca se actualiza ni se borra.
  * Libro inmutable: detalles y devengos con corelana_prohibir_modificacion; movimientos_credito con
  * corelana_prohibir_modificacion_salvo_corte (solo asignar corte_id una vez). La FK de corte_id la
  * agrega Reportes (2026_01_17_000200), dueño de cortes.
  */
 return new class extends Migration
 {
-    public const TIPOS = ['desembolso', 'cargo', 'moratorio', 'pago', 'condonacion', 'ajuste', 'recalculo', 'traspaso_vencida', 'traspaso_vigente', 'castigo', 'liquidacion', 'reverso'];
+    public const TIPOS = ['desembolso', 'cargo', 'moratorio', 'pago', 'condonacion', 'ajuste', 'recalculo', 'traspaso_vencida', 'traspaso_vigente', 'castigo', 'liquidacion', 'aplicacion_saldo', 'reverso'];
 
     public function up(): void
     {
@@ -33,7 +35,7 @@ return new class extends Migration
             $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
             $table->unsignedBigInteger('credito_id');
             $table->string('tipo', 20);
-            $table->string('clase_transaccion', 15)->nullable()->comment('PAGO, DESCUENTO, CONDONACION, AJUSTE, BONIFICACION, CASTIGO, REVERSO');
+            $table->string('clase_transaccion', 15)->nullable()->comment('PAGO, DESCUENTO, CONDONACION, AJUSTE, BONIFICACION, CASTIGO, REVERSO, SALDO_FAVOR (aplicación de saldo a favor)');
             $table->string('operacion', 30)->nullable()->comment('pago_contrato, comision_apertura, acuerdo_cliente, unificacion, seguros, reestructura, gastos_cobranza, refinanciamiento, castigo, ajuste...');
             $table->decimal('monto', 24, 2)->comment('Importe del hecho (pago recibido, cargo, condonación...)');
             $table->decimal('monto_aplicado', 24, 2)->default(0)->comment('Parte aplicada a conceptos de cuotas');
@@ -68,7 +70,7 @@ return new class extends Migration
         });
         $tipos = "'".implode("','", self::TIPOS)."'";
         DB::statement("ALTER TABLE movimientos_credito ADD CONSTRAINT movimientos_credito_chk CHECK (tipo IN ({$tipos})
-            AND (clase_transaccion IS NULL OR clase_transaccion IN ('PAGO','DESCUENTO','CONDONACION','AJUSTE','BONIFICACION','CASTIGO','REVERSO'))
+            AND (clase_transaccion IS NULL OR clase_transaccion IN ('PAGO','DESCUENTO','CONDONACION','AJUSTE','BONIFICACION','CASTIGO','REVERSO','SALDO_FAVOR'))
             AND monto >= 0 AND monto_aplicado >= 0 AND excedente >= 0
             AND ((tipo = 'reverso') = (movimiento_reversado_id IS NOT NULL)))");
         DB::statement('CREATE INDEX movimientos_credito_registrado_brin ON movimientos_credito USING brin (registrado_en)');
@@ -111,13 +113,17 @@ return new class extends Migration
             $table->decimal('monto_contable', 24, 2)->comment('round2(acumulado) − round2(acumulado anterior): Σ cuadra con la tabla');
             $table->decimal('iva_contable', 24, 2)->default(0);
             $table->boolean('cartera_vencida')->default(false)->comment('true = se registró en cuentas de orden');
+            $table->string('origen', 10)->default('diario')->comment('diario | ajuste (compensación con signo)');
+            $table->uuid('movimiento_uuid')->nullable()->comment('Ajuste: movimiento del crédito que lo provocó (si lo hay)');
             $table->timestampTz('created_at')->useCurrent();
 
-            $table->unique(['credito_id', 'fecha', 'tipo']);
             $table->index(['empresa_id', 'fecha']);
             $table->foreign(['empresa_id', 'credito_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
             $table->foreign(['empresa_id', 'cuota_id'])->references(['empresa_id', 'id'])->on('cuotas')->restrictOnDelete();
         });
+        DB::statement("ALTER TABLE devengos ADD CONSTRAINT devengos_origen_chk CHECK (origen IN ('diario','ajuste') AND (origen = 'ajuste' OR movimiento_uuid IS NULL))");
+        DB::statement("CREATE UNIQUE INDEX devengos_diario_uq ON devengos (credito_id, cuota_id, fecha, tipo) WHERE origen = 'diario'");
+        DB::statement('CREATE INDEX devengos_credito_idx ON devengos (empresa_id, credito_id, cuota_id)');
 
         // movimientos_credito: inmutable salvo la asignación única de corte_id (NULL → valor) al cerrar un corte (ADR 0005).
         DB::unprepared('CREATE TRIGGER movimientos_credito_inmutable BEFORE UPDATE OR DELETE ON movimientos_credito FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion_salvo_corte();');

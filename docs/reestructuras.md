@@ -67,7 +67,7 @@ Las cláusulas se configuran por empresa (`clausulas_convenio`). Solo se sustitu
 `politicas_reestructura` (1 por empresa), `solicitudes_reestructura`, `solicitudes_reestructura_creditos`, `historial_estado_reestructura`, `simulaciones_reestructura`, `autorizaciones_reestructura`, `relaciones_creditos` (CHECK: el tipo `reestructura` ⇔ origen = destino; la liquidación se escribe una sola vez) y `registros_reestructura`. Este último es el registro regulatorio: estado y días de atraso previos, cartera vencida al reestructurar y pagos sostenidos requeridos.
 
 ## 11. Limitaciones conocidas
-- Devengo del periodo partido tras la versión nueva: es el mismo pendiente que tiene Créditos (docs/creditos.md §10).
+- (Resuelto) El periodo partido tras la versión nueva se devenga una sola vez: la primera cuota nueva hereda lo devengado por la reemplazada hasta la fecha efectiva (docs/creditos.md §6). Créditos inicia además la medición del pago sostenido desde esa fecha (docs/creditos.md §5).
 - El interés del castigo se aproxima con la porción atrasada del interés ordinario. El interés no devengado de cuotas futuras no se castiga.
 - La contabilidad de la recuperación (`recuperacion.cobrada`) corresponde a Pagos; Reestructuras solo la consulta.
 - No se reestructura si hay pagos adelantados a intereses de cuotas futuras: primero se revierten.

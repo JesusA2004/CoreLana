@@ -16,6 +16,7 @@ use App\Dominios\Creditos\Enums\ClaseTransaccion;
 use App\Dominios\Creditos\Enums\EstadoCredito;
 use App\Dominios\Creditos\Enums\EstrategiaExcedente;
 use App\Dominios\Creditos\Enums\TipoMovimientoCredito;
+use App\Dominios\Creditos\Enums\UsoSaldoAFavor;
 use App\Dominios\Creditos\Excepciones\ErrorCredito;
 use App\Dominios\Creditos\Modelos\ConceptoCuota;
 use App\Dominios\Creditos\Modelos\Credito;
@@ -45,12 +46,14 @@ use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Dinero\Decimal;
 use App\Nucleo\Outbox\Outbox;
 use App\Nucleo\Seguridad\Autorizador;
+use App\Nucleo\Tenancy\ContextoEmpresa;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Ramsey\Uuid\Uuid;
 
 /**
  * Contrato público del dominio Créditos para Originación, Desembolsos, Pagos, Cobranza y Reestructuras.
@@ -76,6 +79,9 @@ final class ServicioCredito
         private readonly Outbox $outbox,
         private readonly Autorizador $autorizador,
         private readonly FechaNegocio $fechas,
+        private readonly ConciliadorDevengo $devengo,
+        private readonly PoliticasCartera $politicas,
+        private readonly ServicioPagoSostenido $pagoSostenido,
         private readonly AplicadorPagos $aplicador = new AplicadorPagos,
     ) {}
 
@@ -328,9 +334,13 @@ final class ServicioCredito
                 $fechaValor = $credito->fecha_desembolso;
             }
 
+            // Moratorio ya calculado más allá de la fecha valor (pago sincronizado o conciliado días
+            // después): se recalcula desde la fecha valor con movimientos compensatorios (determinista).
+            $calculadoHasta = $aplicable ? $this->moratorioCalculadoHasta($credito) : null;
+            $retroactivo = $calculadoHasta !== null && $calculadoHasta->greaterThan($fechaValor);
             if ($aplicable) {
                 $version = $this->versionVigente($credito);
-                $this->asentarMoratorio($credito, $version, $fechaValor, $d->operador?->id);
+                $this->asentarMoratorio($credito, $version, $fechaValor, $d->operador?->id, true);
 
                 $prelacion = $this->configuracion->prelacion($credito);
                 $cuotas = $this->libro->cuotasVigentes($credito);
@@ -394,11 +404,16 @@ final class ServicioCredito
                     'version_condiciones_uuid' => $recalculo !== null ? $recalculo['version']->uuid : null,
                     'observaciones' => $observaciones !== [] ? $observaciones : null,
                     'fecha_valor_recibida' => $fechaValor->equalTo($d->fechaValor) ? null : $d->fechaValor->toDateString(),
+                    'recalculo_retroactivo' => $retroactivo ? ['desde' => $fechaValor->toDateString(), 'hasta' => $calculadoHasta->toDateString()] : null,
                 ]),
             ), $renglones);
 
             if ($recalculo !== null) {
                 $this->asentarRecalculo($credito, $recalculo, $movimiento, $d->conFechaValor($fechaValor));
+            }
+            if ($retroactivo) {
+                // Vuelve a asentar el moratorio hasta donde estaba, ya con la nueva historia de saldos.
+                $this->asentarMoratorio($credito, $this->versionVigente($credito), $calculadoHasta, $d->operador?->id);
             }
 
             $liquidado = false;
@@ -407,6 +422,7 @@ final class ServicioCredito
                 if ($aplicable && $credito->estado->esActivo()) {
                     $liquidado = $this->postPago($credito, $saldo, $fechaValor, $d->operador?->id, $movimiento);
                 }
+                $this->devengo->conciliar($credito, $movimiento->uuid);
             }
 
             $resultado = $this->resultadoDe($credito, $movimiento, false);
@@ -483,7 +499,7 @@ final class ServicioCredito
                 return $this->resultadoDe($credito, $previo, true);
             }
             $posteriores = MovimientoCredito::query()->where('credito_id', $credito->id)->where('id', '>', $original->id)
-                ->whereIn('tipo', ['pago', 'condonacion'])->whereNotIn('id', MovimientoCredito::query()->select('movimiento_reversado_id')->whereNotNull('movimiento_reversado_id'))
+                ->whereIn('tipo', ['pago', 'condonacion', 'aplicacion_saldo'])->whereNotIn('id', MovimientoCredito::query()->select('movimiento_reversado_id')->whereNotNull('movimiento_reversado_id'))
                 ->whereNotIn('id', MovimientoCredito::query()->select('id')->where('tipo', 'reverso'))->exists();
             $recalculo = MovimientoCredito::query()->where('credito_id', $credito->id)->where('tipo', 'recalculo')
                 ->where('origen_tipo', 'recalculo')->where('origen_uuid', $original->uuid)->first();
@@ -491,6 +507,11 @@ final class ServicioCredito
                 throw new ErrorCredito('reverso_no_permitido', 'El pago generó un recálculo de calendario y tiene aplicaciones posteriores: reverse primero las posteriores.', [], 409);
             }
 
+            $aFavorOriginal = BigDecimal::of((string) (DetalleMovimientoCredito::query()->where('movimiento_id', $original->id)->where('efecto', 'saldo_a_favor')->sum('monto') ?: '0'));
+            $aFavorActual = BigDecimal::of((string) (DetalleMovimientoCredito::query()->where('credito_id', $credito->id)->where('efecto', 'saldo_a_favor')->sum('monto') ?: '0'));
+            if ($aFavorActual->minus($aFavorOriginal)->isNegative()) {
+                throw new ErrorCredito('reverso_no_permitido', 'El saldo a favor que generó esta aplicación ya se usó: reverse primero la aplicación del saldo a favor.', ['saldo_a_favor' => Decimal::texto($aFavorActual)], 409);
+            }
             $estadoAntes = $credito->estado;
             $tocaSaldos = DetalleMovimientoCredito::query()->where('movimiento_id', $original->id)->where('efecto', '<>', 'saldo_a_favor')->exists();
             if ($estadoAntes === EstadoCredito::Liquidado && $tocaSaldos) {
@@ -541,8 +562,14 @@ final class ServicioCredito
             ), $renglones);
 
             if ($credito->version_condiciones_vigente_id !== null) {
+                // El moratorio ya calculado se recalcula con la historia sin la aplicación reversada.
+                $calculadoHasta = $this->moratorioCalculadoHasta($credito);
+                if ($calculadoHasta !== null && $credito->estado->esActivo()) {
+                    $this->asentarMoratorio($credito, $this->versionVigente($credito), $calculadoHasta, $autorizadoPor->id);
+                }
                 $saldo = $this->libro->recalcularSaldos($credito, $this->referencia($credito, $fecha));
                 $this->evaluarRegresoVigente($credito, $saldo, $autorizadoPor->id);
+                $this->devengo->conciliar($credito, $reverso->uuid);
             }
 
             $resultado = $this->resultadoDe($credito, $reverso, false);
@@ -550,7 +577,11 @@ final class ServicioCredito
                 TipoMovimientoCredito::Pago => 'pago.reversado',
                 default => null,
             };
-            if ($tipoContable !== null && $cuentaMedioPago !== null) {
+            if ($original->tipo === TipoMovimientoCredito::AplicacionSaldoAFavor) {
+                $importes = $this->importesContables($credito, $original, $estadoAntes === EstadoCredito::Vencido);
+                unset($importes['excedente']);
+                $this->contabilizador->contabilizar($credito, 'pago.reversado', $reverso->uuid, $fecha, $importes, 'Reverso de aplicación de saldo a favor', $autorizadoPor->id, ['medio_pago' => '2.3.03']);
+            } elseif ($tipoContable !== null && $cuentaMedioPago !== null) {
                 $this->contabilizador->contabilizar($credito, $tipoContable, $reverso->uuid, $fecha, $this->importesContables($credito, $original, $estadoAntes === EstadoCredito::Vencido), 'Reverso de pago', $autorizadoPor->id, ['medio_pago' => $cuentaMedioPago]);
             }
 
@@ -698,6 +729,120 @@ final class ServicioCredito
         });
     }
 
+    /**
+     * Aplica el saldo a favor del crédito a las cuotas exigibles (vencimiento ≤ fecha; con
+     * $incluirFuturas también a las siguientes como pago adelantado) en el orden de prelación del
+     * producto. Movimiento `aplicacion_saldo`, clase SALDO_FAVOR (no es dinero nuevo: no cuenta como
+     * recuperación), con la traza de los movimientos que generaron el saldo. Idempotente por origen
+     * (por omisión: crédito + fecha, así el comando programado no aplica dos veces el mismo día).
+     * Devuelve null si no hay saldo a favor o nada exigible.
+     */
+    public function aplicarSaldoAFavor(string $creditoUuid, CarbonImmutable|string $fecha, ?User $operador = null, ?string $origenUuid = null, bool $incluirFuturas = false): ?ResultadoAplicacion
+    {
+        $f = is_string($fecha) ? FechaNegocio::de($fecha) : $fecha->startOfDay();
+
+        return DB::transaction(function () use ($creditoUuid, $f, $operador, $origenUuid, $incluirFuturas): ?ResultadoAplicacion {
+            $credito = $this->libro->bloquear($creditoUuid);
+            $origen = $origenUuid ?? Uuid::uuid5(Uuid::NAMESPACE_URL, 'corelana:creditos:saldo_a_favor:'.$credito->uuid.':'.$f->toDateString())->toString();
+            $previo = $this->libro->existente($credito, TipoMovimientoCredito::AplicacionSaldoAFavor, 'saldo_a_favor', $origen);
+            if ($previo !== null) {
+                return $this->resultadoDe($credito, $previo, true);
+            }
+            if (! $credito->estado->esActivo()) {
+                return null;
+            }
+            $aFavor = Decimal::monto((string) (DB::table('detalles_movimiento_credito')->where('credito_id', $credito->id)->where('efecto', 'saldo_a_favor')->sum('monto') ?: '0'));
+            if (! $aFavor->isPositive()) {
+                return null;
+            }
+            $version = $this->versionVigente($credito);
+            $this->asentarMoratorio($credito, $version, $f, $operador?->id);
+            $prelacion = $this->configuracion->prelacion($credito);
+            $cuotas = $this->libro->cuotasVigentes($credito);
+            $renglones = [];
+            $restante = $this->aplicarSobre($cuotas->filter(fn (Cuota $c) => ! $c->fecha_vencimiento->greaterThan($f)), $aFavor, $prelacion, $f, false, $renglones);
+            if ($incluirFuturas && $restante->isPositive()) {
+                $restante = $this->aplicarSobre($cuotas->filter(fn (Cuota $c) => $c->fecha_vencimiento->greaterThan($f)), $restante, $prelacion, $f, true, $renglones);
+            }
+            $aplicado = $aFavor->minus($restante);
+            if (! $aplicado->isPositive()) {
+                return null;
+            }
+            $renglones[] = new RenglonLibro(null, 'saldo_a_favor', $aplicado->negated());
+            $origenes = DB::table('detalles_movimiento_credito as d')->join('movimientos_credito as m', 'm.id', '=', 'd.movimiento_id')
+                ->where('d.credito_id', $credito->id)->where('d.efecto', 'saldo_a_favor')->where('d.monto', '>', 0)
+                ->orderBy('m.id')->pluck('m.uuid')->unique()->values()->all();
+            $movimiento = $this->libro->registrar($credito, new DatosMovimiento(
+                tipo: TipoMovimientoCredito::AplicacionSaldoAFavor,
+                monto: $aplicado,
+                fechaValor: $f,
+                origenTipo: 'saldo_a_favor',
+                origenUuid: $origen,
+                clase: ClaseTransaccion::SaldoAFavor,
+                operacion: 'aplicacion_saldo_a_favor',
+                operadoPor: $operador?->id,
+                metadatos: [
+                    'saldo_a_favor_antes' => Decimal::texto($aFavor),
+                    'saldo_a_favor_despues' => Decimal::texto($restante),
+                    'movimientos_origen' => array_values(array_map('strval', $origenes)),
+                    'automatico' => $operador === null,
+                ],
+            ), $renglones);
+
+            $saldo = $this->libro->recalcularSaldos($credito, $this->referencia($credito, $f), $f);
+            $liquidado = $this->postPago($credito, $saldo, $f, $operador?->id, $movimiento);
+            $this->devengo->conciliar($credito, $movimiento->uuid);
+
+            $importes = [];
+            $vencida = $credito->estado === EstadoCredito::Vencido;
+            foreach (DetalleMovimientoCredito::query()->where('movimiento_id', $movimiento->id)->where('efecto', 'pago')->get() as $det) {
+                $clave = CategoriaConcepto::from($det->categoria)->conceptoContable(TipoConcepto::from((string) $det->tipo_concepto), $vencida);
+                $importes[$clave] = ($importes[$clave] ?? Decimal::monto(0))->plus($det->monto);
+            }
+            // El saldo a favor (pasivo 2.3.03) hace las veces de medio de pago.
+            $this->contabilizador->contabilizar($credito, 'pago.aplicado', $movimiento->uuid, $f, $importes, 'Aplicación de saldo a favor', $operador?->id, ['medio_pago' => '2.3.03']);
+
+            $this->auditoria->registrar('creditos.saldo_a_favor.aplicado', $movimiento, ['saldo_a_favor' => Decimal::texto($aFavor)], ['saldo_a_favor' => Decimal::texto($restante), 'aplicado' => Decimal::texto($aplicado)], ['credito_uuid' => $credito->uuid, 'automatico' => $operador === null]);
+            $this->outbox->registrar('creditos.saldo_a_favor_aplicado', 'credito', $credito->id, [
+                'credito_uuid' => $credito->uuid,
+                'numero_contrato' => $credito->numero_contrato,
+                'movimiento_uuid' => $movimiento->uuid,
+                'clase_transaccion' => ClaseTransaccion::SaldoAFavor->value,
+                'monto' => Decimal::texto($aplicado),
+                'saldo_a_favor_restante' => Decimal::texto($restante),
+                'fecha_valor' => $f->toDateString(),
+                'liquidado' => $liquidado,
+                'automatico' => $operador === null,
+            ]);
+
+            return $this->resultadoDe($credito, $movimiento, false);
+        });
+    }
+
+    /**
+     * Créditos de la empresa en contexto con saldo a favor y política «aplicar al siguiente
+     * vencimiento» que tienen una cuota exigible a la fecha (comando programado).
+     *
+     * @return list<string> uuid de créditos
+     */
+    public function candidatosSaldoAFavor(CarbonImmutable $fecha): array
+    {
+        $uuids = [];
+        $filas = DB::table('creditos as c')->join('saldos_credito as s', 's.credito_id', '=', 'c.id')
+            ->whereIn('c.estado', EstadoCredito::activos())->where('s.saldo_a_favor', '>', 0)
+            ->whereExists(fn ($q) => $q->selectRaw('1')->from('cuotas as cu')->join('conceptos_cuota as cc', 'cc.cuota_id', '=', 'cu.id')
+                ->whereColumn('cu.credito_id', 'c.id')->where('cu.vigente', true)->where('cu.fecha_vencimiento', '<=', $fecha->toDateString())->where('cc.saldo', '>', 0))
+            ->where('c.empresa_id', app(ContextoEmpresa::class)->idRequerido())
+            ->orderBy('c.id')->get(['c.uuid', 'c.producto_crediticio_id']);
+        foreach ($filas as $f) {
+            if ($this->politicas->deProducto((int) $f->producto_crediticio_id)->uso_saldo_a_favor === UsoSaldoAFavor::AplicarSiguienteVencimiento) {
+                $uuids[] = (string) $f->uuid;
+            }
+        }
+
+        return $uuids;
+    }
+
     // ------------------------------------------------------------------ consultas
 
     /** @return array<string, mixed> */
@@ -723,41 +868,102 @@ final class ServicioCredito
      * Asienta el moratorio pendiente hasta $fecha (llamado por pagos, condonaciones, el job diario y
      * el cálculo de vencidos). Requiere el crédito bloqueado.
      */
-    public function asentarMoratorio(Credito $credito, VersionCondicionesCredito $version, CarbonImmutable $fecha, ?int $usuarioId = null): ?MovimientoCredito
+    public function asentarMoratorio(Credito $credito, VersionCondicionesCredito $version, CarbonImmutable $fecha, ?int $usuarioId = null, bool $retroactivo = false): ?MovimientoCredito
     {
         $cuotas = $this->libro->cuotasVigentes($credito);
+        // Sin $retroactivo nunca se retrocede lo ya calculado (job re-ejecutado con una fecha pasada,
+        // condonación o cargo con fecha anterior): se recalcula a la fecha más reciente.
+        $hasta = $this->moratorioCalculadoHasta($credito);
+        if (! $retroactivo && $hasta !== null && $hasta->greaterThan($fecha)) {
+            $fecha = $hasta;
+        }
         $pendiente = $this->moratorio->pendiente($credito, $version, $cuotas, $fecha);
+        $vencidas = $cuotas->filter(fn (Cuota $c) => $c->fecha_limite->lessThan($fecha))->pluck('id')->all();
         if ($pendiente === []) {
+            if ($vencidas !== []) {
+                DB::table('cuotas')->whereIn('id', $vencidas)->where(fn ($q) => $q->whereNull('moratorio_calculado_hasta')->orWhere('moratorio_calculado_hasta', '<>', $fecha->toDateString()))
+                    ->update(['moratorio_calculado_hasta' => $fecha->toDateString(), 'updated_at' => Carbon::now()]);
+            }
+
             return null;
         }
         $renglones = [];
-        $total = Decimal::cero();
-        $interes = Decimal::cero();
-        $ids = [];
+        $neto = Decimal::cero();
+        $cargo = $abono = $liberado = $liberadoIva = Decimal::cero();
         foreach ($pendiente as ['cuota' => $cuota, 'moratorio' => $m]) {
-            $ids[] = $cuota->id;
-            if ($m->interes->isPositive()) {
-                $renglones[] = new RenglonLibro($this->conceptoDe($credito, $cuota, CategoriaConcepto::InteresMoratorio, TipoConcepto::InteresMoratorio, 'interes_moratorio'), 'cargo', $m->interes, false, $m->dias);
-                $interes = $interes->plus($m->interes);
+            foreach ([[CategoriaConcepto::InteresMoratorio, TipoConcepto::InteresMoratorio, 'interes_moratorio', $m->interes], [CategoriaConcepto::IvaInteresMoratorio, TipoConcepto::IvaInteresMoratorio, 'iva_interes_moratorio', $m->iva]] as [$categoria, $tipo, $codigo, $diferencia]) {
+                if ($diferencia->isZero()) {
+                    continue;
+                }
+                $concepto = $this->conceptoDe($credito, $cuota, $categoria, $tipo, $codigo);
+                if ($diferencia->isNegative()) {
+                    // Lo capitalizado (ajuste de reestructura) ya no se puede recalcular.
+                    $diferencia = Decimal::max($diferencia, $concepto->saldo->plus($concepto->pagado)->plus($concepto->condonado)->negated());
+                    if ($diferencia->isZero()) {
+                        continue;
+                    }
+                }
+                $neto = $neto->plus($diferencia);
+                $renglones[] = new RenglonLibro($concepto, 'cargo', $diferencia, false, $m->dias);
+                $esInteres = $categoria === CategoriaConcepto::InteresMoratorio;
+                if ($diferencia->isPositive()) {
+                    $cargo = $esInteres ? $cargo->plus($diferencia) : $cargo;
+
+                    continue;
+                }
+                // Moratorio de más (la historia cambió): se reduce lo exigible; lo que ya se cobró de
+                // ese excedente se libera a saldo a favor (nunca deja saldos negativos).
+                $abono = $esInteres ? $abono->plus($diferencia->negated()) : $abono;
+                $exceso = $diferencia->negated()->minus($concepto->saldo);
+                $cobrado = Decimal::min(Decimal::max($exceso, Decimal::cero()), $concepto->pagado);
+                if ($cobrado->isPositive()) {
+                    $renglones[] = new RenglonLibro($concepto, 'pago', $cobrado->negated(), false, $m->dias);
+                    $renglones[] = new RenglonLibro(null, 'saldo_a_favor', $cobrado);
+                    $esInteres ? $liberado = $liberado->plus($cobrado) : $liberadoIva = $liberadoIva->plus($cobrado);
+                }
+                if ($exceso->minus($cobrado)->isPositive()) {
+                    // Lo condonado de más simplemente deja de estar condonado (no hubo dinero).
+                    $renglones[] = new RenglonLibro($concepto, 'condonacion', $exceso->minus($cobrado)->negated(), false, $m->dias);
+                }
             }
-            if ($m->iva->isPositive()) {
-                $renglones[] = new RenglonLibro($this->conceptoDe($credito, $cuota, CategoriaConcepto::IvaInteresMoratorio, TipoConcepto::IvaInteresMoratorio, 'iva_interes_moratorio'), 'cargo', $m->iva, false, $m->dias);
-            }
-            $total = $total->plus($m->interes)->plus($m->iva);
+        }
+        $ids = array_values(array_unique([...$vencidas, ...array_map(fn (array $p) => $p['cuota']->id, $pendiente)]));
+        if ($renglones === []) {
+            DB::table('cuotas')->whereIn('id', $ids)->update(['moratorio_calculado_hasta' => $fecha->toDateString(), 'updated_at' => Carbon::now()]);
+
+            return null;
         }
         $movimiento = $this->libro->registrar($credito, new DatosMovimiento(
             tipo: TipoMovimientoCredito::Moratorio,
-            monto: $total,
+            monto: $neto->abs(),
             fechaValor: $fecha,
             origenTipo: 'moratorio',
             origenUuid: (string) Str::uuid7(),
             operadoPor: $usuarioId,
-            metadatos: ['hasta' => $fecha->toDateString()],
+            metadatos: array_filter([
+                'hasta' => $fecha->toDateString(),
+                'neto' => Decimal::texto($neto),
+                'recalculo_retroactivo' => $neto->isNegative() ? true : null,
+                'liberado_a_saldo_a_favor' => $liberado->plus($liberadoIva)->isPositive() ? Decimal::texto($liberado->plus($liberadoIva)) : null,
+            ]),
         ), $renglones);
         DB::table('cuotas')->whereIn('id', $ids)->update(['moratorio_calculado_hasta' => $fecha->toDateString(), 'updated_at' => Carbon::now()]);
-        $this->contabilizador->contabilizar($credito, 'moratorio.devengado', $movimiento->uuid, $fecha, ['moratorio' => $interes], 'Moratorio', $usuarioId);
+        $this->contabilizador->contabilizar($credito, 'moratorio.devengado', $movimiento->uuid, $fecha, ['moratorio' => $cargo], 'Moratorio', $usuarioId);
+        if ($abono->isPositive() || $liberadoIva->isPositive()) {
+            $this->contabilizador->contabilizar($credito, 'moratorio.ajustado', $movimiento->uuid, $fecha, [
+                'moratorio' => $abono, 'moratorio_liberado' => $liberado, 'iva_moratorio_liberado' => $liberadoIva,
+            ], 'Ajuste de moratorio', $usuarioId);
+        }
 
         return $movimiento;
+    }
+
+    /** Fecha hasta la que ya se calculó el moratorio (máximo de las cuotas vigentes). */
+    public function moratorioCalculadoHasta(Credito $credito): ?CarbonImmutable
+    {
+        $hasta = Cuota::query()->where('credito_id', $credito->id)->where('vigente', true)->max('moratorio_calculado_hasta');
+
+        return $hasta !== null ? FechaNegocio::de((string) $hasta) : null;
     }
 
     public function versionVigente(Credito $credito): VersionCondicionesCredito
@@ -996,6 +1202,8 @@ final class ServicioCredito
             operadoPor: $d->operador?->id,
             metadatos: ['version_condiciones_uuid' => $nueva->uuid, 'cuotas_reemplazadas' => count($ids), 'neto' => Decimal::texto($neto)],
         ), $renglones);
+        // La primera cuota nueva hereda lo devengado por la cuota en curso reemplazada hasta la fecha valor.
+        $this->devengo->heredar($plan['cuotas'][0]->id, $ids, $d->fechaValor);
         $ultima = end($plan['cuotas']);
         $credito->forceFill([
             'version_condiciones_vigente_id' => $nueva->id,
@@ -1036,6 +1244,9 @@ final class ServicioCredito
             autorizadoPor: $usuario->id,
             metadatos: ['tipo_reversado' => 'recalculo'],
         ), $renglones);
+        // Las cuotas del calendario revertido no devengan nada (lo devengado se compensa al conciliar).
+        DB::table('conceptos_cuota')->whereIn('cuota_id', $nuevas)->where('categoria', CategoriaConcepto::InteresOrdinario->value)
+            ->update(['devengo_monto' => '0', 'updated_at' => Carbon::now()]);
 
         /** @var VersionCondicionesCredito $actual */
         $actual = VersionCondicionesCredito::query()->findOrFail($credito->version_condiciones_vigente_id);
@@ -1078,12 +1289,18 @@ final class ServicioCredito
     }
 
     /**
-     * Regreso de cartera vencida a vigente cuando ya no hay atraso (dias_vencido = 0).
-     * PENDIENTE DE CONFIRMAR: la regla CNBV de «pago sostenido» (3 periodos) no se modela aún.
+     * Evalúa el pago sostenido (si el crédito está en observación) y el regreso de cartera vencida a
+     * vigente: sin atraso (dias_vencido = 0) y, si la política lo exige (por omisión sí), con el pago
+     * sostenido alcanzado (ServicioPagoSostenido). Requiere el crédito bloqueado.
      */
-    private function evaluarRegresoVigente(Credito $credito, SaldoCredito $saldo, ?int $usuarioId): void
+    public function evaluarRegresoVigente(Credito $credito, SaldoCredito $saldo, ?int $usuarioId): void
     {
+        $alcanzado = $credito->pago_sostenido_requerido
+            && $this->pagoSostenido->evaluar($credito, $saldo->calculado_al ?? $this->fechas->hoy(), $saldo);
         if ($credito->estado !== EstadoCredito::Vencido || $saldo->dias_vencido > 0) {
+            return;
+        }
+        if ($credito->pago_sostenido_requerido && ! $alcanzado && $this->politicas->para($credito)->regreso_vigente_requiere_pago_sostenido) {
             return;
         }
         $fecha = $this->fechas->hoy();
@@ -1094,7 +1311,10 @@ final class ServicioCredito
             'moratorio' => $saldo->saldo_moratorio,
         ];
         $credito->forceFill(['fecha_traspaso_vencida' => null]);
-        $this->libro->cambiarEstado($credito, EstadoCredito::Vigente, 'Sin atraso: regreso a cartera vigente', $usuarioId, $fecha);
+        $this->libro->cambiarEstado($credito, EstadoCredito::Vigente, $credito->pago_sostenido_requerido ? 'Pago sostenido alcanzado: regreso a cartera vigente' : 'Sin atraso: regreso a cartera vigente', $usuarioId, $fecha, metadatos: [
+            'pago_sostenido_alcanzado_en' => $credito->pago_sostenido_alcanzado_en?->toDateString(),
+            'pagos_sostenidos_consecutivos' => $credito->pagos_sostenidos_consecutivos,
+        ]);
         $mov = $this->libro->registrar($credito, new DatosMovimiento(
             tipo: TipoMovimientoCredito::TraspasoVigente,
             monto: $saldo->saldo_total,

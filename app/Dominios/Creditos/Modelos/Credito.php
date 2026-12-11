@@ -67,6 +67,12 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property CarbonImmutable|null $fecha_vencimiento
  * @property CarbonImmutable|null $fecha_liquidacion
  * @property CarbonImmutable|null $fecha_traspaso_vencida
+ * @property bool $pago_sostenido_requerido
+ * @property string|null $pago_sostenido_motivo
+ * @property CarbonImmutable|null $pago_sostenido_desde
+ * @property BigDecimal|null $pago_sostenido_capital_base
+ * @property int $pagos_sostenidos_consecutivos
+ * @property CarbonImmutable|null $pago_sostenido_alcanzado_en
  * @property CarbonImmutable|null $castigado_en
  * @property string|null $desembolso_uuid
  * @property int|null $version_condiciones_vigente_id
@@ -107,6 +113,8 @@ class Credito extends Model
             'fecha_liquidacion' => 'date', 'fecha_traspaso_vencida' => 'date', 'castigado_en' => 'datetime',
             'etiquetas' => 'array',
             'adquisicion_bienes' => 'boolean',
+            'pago_sostenido_requerido' => 'boolean', 'pago_sostenido_desde' => 'date', 'pago_sostenido_alcanzado_en' => 'date',
+            'pago_sostenido_capital_base' => $dos, 'pagos_sostenidos_consecutivos' => 'integer',
         ];
     }
 

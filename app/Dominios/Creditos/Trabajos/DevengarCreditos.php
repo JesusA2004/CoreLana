@@ -50,7 +50,7 @@ final class DevengarCreditos implements ShouldBeUnique, ShouldQueue
             try {
                 $servicio->devengarCredito($creditoId, $fecha);
                 if ($this->marcarVencidos) {
-                    $servicio->marcarVencido($creditoId, $fecha);
+                    $servicio->evaluarCartera($creditoId, $fecha);
                 }
             } catch (Throwable $e) {
                 Log::error('creditos.devengo_fallido', ['empresa_id' => $this->empresaId, 'credito_id' => $creditoId, 'fecha' => $this->fecha, 'error' => $e->getMessage()]);

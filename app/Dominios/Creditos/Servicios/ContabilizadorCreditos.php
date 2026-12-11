@@ -9,6 +9,7 @@ use App\Dominios\Contabilidad\Datos\EventoContable;
 use App\Dominios\Contabilidad\Datos\TerceroContable;
 use App\Dominios\Contabilidad\Excepciones\ReglaContableNoEncontrada;
 use App\Dominios\Contabilidad\Servicios\MotorContabilizacion;
+use App\Dominios\Creditos\Acciones\InstalarReglasContablesCreditos;
 use App\Dominios\Creditos\Modelos\Credito;
 use App\Nucleo\Dinero\Decimal;
 use App\Nucleo\Outbox\Outbox;
@@ -21,7 +22,8 @@ use Carbon\CarbonImmutable;
  *
  * Eventos (InstalarCatalogoBase::REGLAS): pago.aplicado, pago.reversado, interes.devengado,
  * moratorio.devengado, condonacion.aplicada, cargo.devengado, cartera.traspasada_vencida,
- * cartera.traspasada_vigente. El desembolso (desembolso.ejecutado) lo contabiliza Desembolsos.
+ * cartera.traspasada_vigente; y los ajustes interes.devengo_ajustado y moratorio.ajustado, cuya regla
+ * instala InstalarReglasContablesCreditos la primera vez. El desembolso (desembolso.ejecutado) lo contabiliza Desembolsos.
  *
  * Sin regla/catálogo instalado NO se omite en silencio: se registra el outbox
  * `creditos.contabilizacion_pendiente` con el EventoContable completo (mismo patrón que Tesorería).
@@ -74,6 +76,9 @@ final class ContabilizadorCreditos
             usuarioId: $usuarioId,
         );
 
+        if (isset(InstalarReglasContablesCreditos::REGLAS[$tipo])) {
+            app(InstalarReglasContablesCreditos::class)->asegurar($tipo);
+        }
         try {
             $this->motor->resolverRegla($evento);
         } catch (ReglaContableNoEncontrada) {

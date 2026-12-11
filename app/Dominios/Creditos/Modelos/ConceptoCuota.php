@@ -9,6 +9,7 @@ use App\Dominios\MotorFinanciero\Enums\TipoConcepto;
 use App\Nucleo\Dinero\CastDecimal;
 use App\Nucleo\Tenancy\PerteneceAEmpresa;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -29,6 +30,10 @@ use Illuminate\Database\Eloquent\Model;
  * @property BigDecimal $ajustado
  * @property BigDecimal $devengado
  * @property BigDecimal $saldo
+ * @property CarbonImmutable|null $devengo_inicio
+ * @property CarbonImmutable|null $devengo_fin
+ * @property BigDecimal $devengo_base
+ * @property BigDecimal|null $devengo_monto
  */
 class ConceptoCuota extends Model
 {
@@ -46,6 +51,8 @@ class ConceptoCuota extends Model
             'categoria' => CategoriaConcepto::class, 'tipo_concepto' => TipoConcepto::class,
             'monto_programado' => $dos, 'exigible' => $dos, 'pagado' => $dos, 'condonado' => $dos,
             'ajustado' => $dos, 'saldo' => $dos, 'devengado' => CastDecimal::class.':12',
+            'devengo_base' => CastDecimal::class.':12', 'devengo_monto' => CastDecimal::class.':12',
+            'devengo_inicio' => 'date', 'devengo_fin' => 'date',
         ];
     }
 }

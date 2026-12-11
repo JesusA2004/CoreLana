@@ -17,11 +17,13 @@ enum TipoMovimientoCredito: string
     case TraspasoVigente = 'traspaso_vigente';
     case Castigo = 'castigo';
     case Liquidacion = 'liquidacion';
+    /** Aplicación de saldo a favor a cuotas exigibles (clase SALDO_FAVOR; no es dinero nuevo). */
+    case AplicacionSaldoAFavor = 'aplicacion_saldo';
     case Reverso = 'reverso';
 
     public function reversable(): bool
     {
-        return in_array($this, [self::Pago, self::Condonacion, self::Cargo, self::Ajuste], true);
+        return in_array($this, [self::Pago, self::Condonacion, self::Cargo, self::Ajuste, self::AplicacionSaldoAFavor], true);
     }
 
     /** @return list<self> */

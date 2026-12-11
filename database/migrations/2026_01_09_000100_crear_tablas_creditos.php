@@ -72,6 +72,13 @@ return new class extends Migration
             $table->date('fecha_vencimiento')->nullable()->comment('Vencimiento de la última cuota vigente');
             $table->date('fecha_liquidacion')->nullable();
             $table->date('fecha_traspaso_vencida')->nullable();
+            // Pago sostenido (criterio CNBV): se exige tras una reestructura o un traspaso a cartera vencida.
+            $table->boolean('pago_sostenido_requerido')->default(false)->comment('true = en observación de pago sostenido');
+            $table->string('pago_sostenido_motivo', 20)->nullable()->comment('reestructura | cartera_vencida');
+            $table->date('pago_sostenido_desde')->nullable()->comment('Solo cuentan cuotas con vencimiento posterior');
+            $table->decimal('pago_sostenido_capital_base', 24, 2)->nullable()->comment('Saldo de capital al iniciar la observación (criterio % de capital)');
+            $table->unsignedSmallInteger('pagos_sostenidos_consecutivos')->default(0)->comment('Cuotas consecutivas pagadas a tiempo desde pago_sostenido_desde');
+            $table->date('pago_sostenido_alcanzado_en')->nullable();
             $table->timestampTz('castigado_en')->nullable();
             $table->uuid('desembolso_uuid')->nullable()->comment('Desembolso (dominio Desembolsos) que activó el crédito');
             $table->unsignedBigInteger('version_condiciones_vigente_id')->nullable();
@@ -110,6 +117,10 @@ return new class extends Migration
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_montos_chk CHECK (monto > 0 AND principal >= monto AND desembolso_neto > 0 AND desembolso_neto <= monto AND plazo > 0 AND periodos_gracia < plazo AND tasa_anual >= 0 AND tasa_moratoria_anual >= 0 AND moneda ~ '^[A-Z]{3}$' AND ciclo >= 1)");
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_codigos_chk CHECK (subestatus IS NULL OR subestatus ~ '^[a-z0-9][a-z0-9_-]{0,39}$')");
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_etiquetas_chk CHECK (jsonb_typeof(etiquetas) = 'array')");
+        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_pago_sostenido_chk CHECK (
+            (pago_sostenido_motivo IS NULL OR pago_sostenido_motivo IN ('reestructura','cartera_vencida'))
+            AND (NOT pago_sostenido_requerido OR (pago_sostenido_motivo IS NOT NULL AND pago_sostenido_desde IS NOT NULL))
+            AND (pago_sostenido_alcanzado_en IS NULL OR pago_sostenido_requerido))");
         // Un crédito activo o terminado por pago/castigo ya fue desembolsado y tiene calendario.
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_fechas_chk CHECK (
             (estado IN ('pendiente_desembolso','cancelado') OR (fecha_desembolso IS NOT NULL AND calendario_vigente_id IS NOT NULL AND fecha_vencimiento IS NOT NULL))

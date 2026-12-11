@@ -67,6 +67,10 @@ return [
 
     'timezone' => 'UTC',
 
+    // Zona de las tareas programadas (dailyAt, monthlyOn…): horario de operación del negocio. Las fechas
+    // de negocio de cada empresa las calcula cada comando con la zona de la empresa (FechaNegocio).
+    'schedule_timezone' => env('SCHEDULE_TIMEZONE', 'America/Mexico_City'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

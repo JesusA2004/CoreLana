@@ -63,7 +63,7 @@ final class CatalogoRolesBase
     public const CREDITOS_CONSULTA = ['creditos.*.ver', 'creditos.liquidacion.cotizar'];
 
     /** Créditos — supervisión de sucursal: traspasos de cartera (crear) y solicitud de condonación. */
-    public const CREDITOS_SUPERVISION = [...self::CREDITOS_CONSULTA, 'creditos.traspaso.crear', 'creditos.condonacion.solicitar'];
+    public const CREDITOS_SUPERVISION = [...self::CREDITOS_CONSULTA, 'creditos.traspaso.crear', 'creditos.condonacion.solicitar', 'creditos.saldo_favor.aplicar'];
 
     /** Créditos — gerencia regional: autoriza/ejecuta traspasos y autoriza condonaciones (límites por monto). */
     public const CREDITOS_REGIONAL = [...self::CREDITOS_SUPERVISION, 'creditos.traspaso.autorizar', 'creditos.traspaso.ejecutar', 'creditos.condonacion.autorizar'];

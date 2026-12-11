@@ -5,32 +5,29 @@ declare(strict_types=1);
 namespace App\Dominios\Creditos\Servicios;
 
 use App\Dominios\Creditos\Datos\DatosMovimiento;
-use App\Dominios\Creditos\Enums\CategoriaConcepto;
 use App\Dominios\Creditos\Enums\EstadoCredito;
 use App\Dominios\Creditos\Enums\TipoMovimientoCredito;
 use App\Dominios\Creditos\Modelos\Credito;
 use App\Dominios\Creditos\Modelos\SaldoCredito;
-use App\Dominios\MotorFinanciero\Servicios\CalculadoraDevengo;
 use App\Nucleo\Dinero\Decimal;
 use App\Nucleo\Outbox\Outbox;
-use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\LazyCollection;
 use Illuminate\Support\Str;
 
 /**
- * Devengo diario del interés ordinario y del moratorio (job en cola «devengos»).
+ * Corrida diaria del crédito (job en cola «devengos»): devengo del interés ordinario, moratorio,
+ * traspaso a cartera vencida y evaluación del pago sostenido / regreso a vigente.
  *
- *  - Interés: lineal por cuota (CalculadoraDevengo::devengarLineal): el acumulado al vencimiento es
- *    EXACTAMENTE el interés de la tabla. Una fila de `devengos` por crédito y día (UNIQUE crédito +
- *    fecha + tipo ⇒ idempotente); se pone al corriente desde saldos_credito.ultimo_devengo.
- *  - monto_contable del día = round2(acumulado del día) − round2(acumulado del día anterior); así
- *    Σ monto_contable de la cuota = interés de la tabla al centavo.
- *  - Contabilidad: un evento interes.devengado por crédito y corrida (uuid = última fila), con
- *    interes (o interes_cartera_vencida si el crédito está en cartera vencida) e iva_interes.
- *  - Moratorio: se asienta hasta la fecha (movimiento «moratorio» + moratorio.devengado).
+ *  - Interés: lineal por concepto (ObjetivoDevengo) vía ConciliadorDevengo: una fila de `devengos` por
+ *    cuota y día; antes de los días nuevos concilia cada concepto (vigente o reemplazado) a su objetivo
+ *    al último día devengado, así un abono a capital, una reestructura o un movimiento con fecha valor
+ *    anterior nunca devengan doble ni dejan huecos. Idempotente desde saldos_credito.ultimo_devengo.
+ *  - Contabilidad: un evento neto por crédito y corrida (interes.devengado, o interes.devengo_ajustado
+ *    si el neto es negativo), con interes | interes_cartera_vencida e iva_interes.
+ *  - Moratorio: se recalcula a la fecha desde el vencimiento (CalculoMoratorioCredito) y se asienta la
+ *    diferencia.
  */
 final class ServicioDevengo
 {
@@ -39,7 +36,9 @@ final class ServicioDevengo
         private readonly ServicioCredito $creditos,
         private readonly ContabilizadorCreditos $contabilizador,
         private readonly Outbox $outbox,
-        private readonly CalculadoraDevengo $calculadora = new CalculadoraDevengo,
+        private readonly ConciliadorDevengo $conciliador,
+        private readonly PoliticasCartera $politicas,
+        private readonly ServicioPagoSostenido $pagoSostenido,
     ) {}
 
     /** @return array{dias: int, interes: string} */
@@ -57,82 +56,23 @@ final class ServicioDevengo
                 return ['dias' => 0, 'interes' => '0.00'];
             }
 
-            $version = $this->creditos->versionVigente($credito);
-            $vencida = $credito->estado === EstadoCredito::Vencido;
-            $tasaIva = $version->iva_sobre_interes ? $version->iva_tasa : Decimal::cero();
-            $conceptos = DB::table('conceptos_cuota as cc')->join('cuotas as cu', 'cu.id', '=', 'cc.cuota_id')
-                ->where('cc.credito_id', $credito->id)->where('cu.vigente', true)->where('cc.categoria', CategoriaConcepto::InteresOrdinario->value)
-                ->where('cu.fecha_vencimiento', '>', $desde->toDateString())->where('cu.fecha_inicio', '<', $fecha->toDateString())
-                ->orderBy('cu.numero')
-                ->get(['cc.id', 'cc.cuota_id', 'cc.exigible', 'cc.ajustado', 'cc.devengado', 'cu.fecha_inicio', 'cu.fecha_vencimiento']);
+            $r = $this->conciliador->devengarDias($credito, $desde, $fecha);
 
-            $filas = [];
-            $contable = Decimal::monto(0);
-            $iva = Decimal::monto(0);
-            $ahora = Carbon::now();
-            $ultimoUuid = null;
-            foreach ($conceptos as $c) {
-                $inicio = FechaNegocio::de((string) $c->fecha_inicio);
-                $venc = FechaNegocio::de((string) $c->fecha_vencimiento);
-                $interes = BigDecimal::of((string) $c->exigible)->plus((string) $c->ajustado);
-                if ($inicio->greaterThanOrEqualTo($venc)) {
-                    continue;
-                }
-                $previo = BigDecimal::of((string) $c->devengado);
-                $d = $desde->greaterThan($inicio) ? $desde : $inicio;
-                $hasta = $fecha->lessThan($venc) ? $fecha : $venc;
-                $acumuladoCuota = $previo;
-                while ($d->lessThan($hasta)) {
-                    $d = $d->addDay();
-                    $acum = $this->calculadora->devengarLineal($interes, $inicio->toDateTimeImmutable(), $venc->toDateTimeImmutable(), $d->toDateTimeImmutable())->acumulado;
-                    $diario = $acum->minus($acumuladoCuota);
-                    $montoContable = Decimal::monto($acum)->minus(Decimal::monto($acumuladoCuota));
-                    $ivaDia = Decimal::monto(Decimal::monto($acum)->multipliedBy($tasaIva))->minus(Decimal::monto(Decimal::monto($acumuladoCuota)->multipliedBy($tasaIva)));
-                    $ultimoUuid = (string) Str::uuid7();
-                    $filas[] = [
-                        'uuid' => $ultimoUuid,
-                        'empresa_id' => $credito->empresa_id,
-                        'credito_id' => $credito->id,
-                        'cuota_id' => $c->cuota_id,
-                        'fecha' => $d->toDateString(),
-                        'tipo' => 'interes',
-                        'monto' => (string) Decimal::acumulado($diario),
-                        'acumulado_cuota' => (string) Decimal::acumulado($acum),
-                        'monto_contable' => (string) $montoContable,
-                        'iva_contable' => (string) $ivaDia,
-                        'cartera_vencida' => $vencida,
-                        'created_at' => $ahora,
-                    ];
-                    $contable = $contable->plus($montoContable);
-                    $iva = $iva->plus($ivaDia);
-                    $acumuladoCuota = $acum;
-                }
-                if (! $acumuladoCuota->isEqualTo($previo)) {
-                    DB::update('UPDATE conceptos_cuota SET devengado = ?::numeric, updated_at = ? WHERE id = ?', [(string) Decimal::acumulado($acumuladoCuota), $ahora, $c->id]);
-                }
-            }
-            foreach (array_chunk($filas, 500) as $lote) {
-                DB::table('devengos')->insertOrIgnore($lote);
-            }
-
-            $this->creditos->asentarMoratorio($credito, $version, $fecha);
+            $this->creditos->asentarMoratorio($credito, $this->creditos->versionVigente($credito), $fecha);
             $saldo = $this->libro->recalcularSaldos($credito, $fecha);
             $saldo->forceFill(['ultimo_devengo' => $fecha->toDateString()])->save();
 
-            if ($ultimoUuid !== null) {
-                $this->contabilizador->contabilizar($credito, 'interes.devengado', $ultimoUuid, $fecha, [
-                    $vencida ? 'interes_cartera_vencida' : 'interes' => $contable,
-                    'iva_interes' => $vencida ? Decimal::monto(0) : $iva,
-                ], 'Devengo de interés al '.$fecha->toDateString());
-            }
+            $this->conciliador->contabilizarNeto($credito, $fecha, $r['contable'], $r['iva'], $r['uuid'], 'Devengo de interés');
 
-            return ['dias' => count($filas), 'interes' => Decimal::texto($contable)];
+            return ['dias' => $r['dias'], 'interes' => Decimal::texto($r['contable'])];
         });
     }
 
     /**
-     * Traspaso a cartera vencida de los créditos con dias_vencido ≥ umbral (config
-     * creditos.dias_traspaso_vencida, 90 por defecto; PENDIENTE DE CONFIRMAR por producto/CNBV).
+     * Traspaso automático a cartera vencida cuando dias_vencido ≥ días de la política de cartera del
+     * producto (o de la empresa; 90 por omisión). Cambia el estado con historial, asienta el movimiento
+     * traspaso_vencida, contabiliza cartera.traspasada_vencida, emite creditos.credito_vencido y, si la
+     * política exige pago sostenido para regresar, abre la observación desde la fecha del traspaso.
      */
     public function marcarVencido(int $creditoId, CarbonImmutable $fecha): bool
     {
@@ -143,7 +83,8 @@ final class ServicioDevengo
             }
             $this->creditos->asentarMoratorio($credito, $this->creditos->versionVigente($credito), $fecha);
             $saldo = $this->libro->recalcularSaldos($credito, $fecha);
-            if ($saldo->dias_vencido < self::umbralVencida()) {
+            $politica = $this->politicas->para($credito);
+            if ($saldo->dias_vencido < $politica->dias_traspaso_vencida) {
                 return false;
             }
             $importes = [
@@ -160,7 +101,7 @@ final class ServicioDevengo
                 fechaValor: $fecha,
                 origenTipo: 'traspaso',
                 origenUuid: (string) Str::uuid7(),
-                metadatos: array_map(fn ($v) => (string) $v, $importes) + ['dias_vencido' => $saldo->dias_vencido],
+                metadatos: array_map(fn ($v) => (string) $v, $importes) + ['dias_vencido' => $saldo->dias_vencido, 'dias_traspaso_vencida' => $politica->dias_traspaso_vencida],
             ), []);
             $this->contabilizador->contabilizar($credito, 'cartera.traspasada_vencida', $mov->uuid, $fecha, $importes, 'Traspaso a cartera vencida');
             $this->outbox->registrar('creditos.credito_vencido', 'credito', $credito->id, [
@@ -168,16 +109,40 @@ final class ServicioDevengo
                 'numero_contrato' => $credito->numero_contrato,
                 'fecha' => $fecha->toDateString(),
                 'dias_vencido' => $saldo->dias_vencido,
+                'dias_traspaso_vencida' => $politica->dias_traspaso_vencida,
                 'saldo_capital' => (string) $saldo->saldo_capital,
             ]);
+            if ($politica->regreso_vigente_requiere_pago_sostenido) {
+                $this->pagoSostenido->iniciar($credito, 'cartera_vencida', $fecha, $mov->uuid);
+            }
 
             return true;
         });
     }
 
-    public static function umbralVencida(): int
+    /**
+     * Evaluación diaria de un crédito activo: traspaso a vencida o, si ya no tiene atraso, pago
+     * sostenido y regreso a vigente (las cuotas pagadas por adelantado cuentan al llegar su vencimiento).
+     */
+    public function evaluarCartera(int $creditoId, CarbonImmutable $fecha): void
     {
-        return (int) config('creditos.dias_traspaso_vencida', 90);
+        if ($this->marcarVencido($creditoId, $fecha)) {
+            return;
+        }
+        DB::transaction(function () use ($creditoId, $fecha): void {
+            $credito = $this->libro->bloquearPorId($creditoId);
+            if (! $credito->estado->esActivo() || ! $credito->pago_sostenido_requerido || $credito->pago_sostenido_alcanzado_en !== null) {
+                return;
+            }
+            $saldo = $this->libro->recalcularSaldos($credito, $fecha);
+            $this->creditos->evaluarRegresoVigente($credito, $saldo, null);
+        });
+    }
+
+    /** Días para el traspaso a cartera vencida (política del producto / empresa; 90 por omisión). */
+    public function umbralVencida(Credito $credito): int
+    {
+        return $this->politicas->para($credito)->dias_traspaso_vencida;
     }
 
     /** @return LazyCollection<int, int> ids de créditos activos de la empresa en contexto */

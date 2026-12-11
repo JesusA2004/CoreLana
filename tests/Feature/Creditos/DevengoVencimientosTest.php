@@ -87,7 +87,7 @@ it('respeta los días de tolerancia del producto en atraso y moratorio', functio
     expect([$s->dias_vencido, $s->dias_atraso])->toBe([5, 5])->and((string) $s->saldo_moratorio)->toBe('1.97');
 });
 
-it('traspasa a cartera vencida a los 90 días y regulariza al quedar al corriente', function () {
+it('traspasa a cartera vencida a los 90 días y regulariza solo tras el pago sostenido', function () {
     $c = prepararCreditos($this);
     app(InstalarCatalogoBase::class)->ejecutar();
     $credito = creditoActivo($c);
@@ -101,10 +101,25 @@ it('traspasa a cartera vencida a los 90 días y regulariza al quedar al corrient
     expect(DB::table('eventos_outbox')->where('tipo', 'creditos.credito_vencido')->count())->toBe(1);
     expect(DB::table('historial_estado_credito')->where('credito_id', $credito->id)->pluck('estado_nuevo')->all())->toBe(['pendiente_desembolso', 'vigente', 'vencido']);
 
+    $credito->refresh();
+    expect($credito->pago_sostenido_requerido)->toBeTrue()->and($credito->pago_sostenido_motivo)->toBe('cartera_vencida');
+
     $cot = app(ServicioCredito::class)->cotizarLiquidacion($credito->uuid, '2026-05-16');
     $vencido = $cot['vencido'];
     pagar($credito, $vencido, '2026-05-16', estrategia: EstrategiaExcedente::SaldoAFavor);
-    expect(Credito::query()->find($credito->id)->estado)->toBe(EstadoCredito::Vigente);
+    // Al corriente pero sin pago sostenido (3 cuotas posteriores al traspaso pagadas a tiempo): sigue vencido.
+    expect(Credito::query()->find($credito->id)->estado)->toBe(EstadoCredito::Vencido);
+    // Cuotas 5, 6 y 7 (vencen 06-15, 07-15, 08-15) pagadas el día de su vencimiento: 888.49 cada una.
+    pagar($credito, '888.49', '2026-06-15');
+    pagar($credito, '888.49', '2026-07-15');
+    expect(Credito::query()->find($credito->id)->pagos_sostenidos_consecutivos)->toBe(2)
+        ->and(Credito::query()->find($credito->id)->estado)->toBe(EstadoCredito::Vencido);
+    pagar($credito, '888.49', '2026-08-15');
+    $credito->refresh();
+    expect($credito->estado)->toBe(EstadoCredito::Vigente)->and($credito->pago_sostenido_alcanzado_en->toDateString())->toBe('2026-08-15');
+    expect(DB::table('historial_estado_credito')->where('credito_id', $credito->id)->pluck('estado_nuevo')->all())->toBe(['pendiente_desembolso', 'vigente', 'vencido', 'vigente']);
+    expect(DB::table('eventos_outbox')->where('tipo', 'creditos.pago_sostenido_alcanzado')->count())->toBe(1)
+        ->and(DB::table('eventos_outbox')->where('tipo', 'creditos.credito_regularizado')->count())->toBe(1);
     expect(polizasCuadradas())->toBeTrue();
     expect(app(VerificadorIntegridad::class)->verificar())->toBe([]);
 });

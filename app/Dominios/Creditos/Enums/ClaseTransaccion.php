@@ -7,7 +7,7 @@ namespace App\Dominios\Creditos\Enums;
 /**
  * Clase de transacción de una aplicación (columna «Transacción» de Lendus): PAGO = dinero real,
  * DESCUENTO = descuento por refinanciamiento (Desembolsos), CONDONACION, AJUSTE, BONIFICACION,
- * CASTIGO, REVERSO. La recuperación cuenta solo PAGO y DESCUENTO (docs/analisis-lendus-reportes.md D.2).
+ * CASTIGO, REVERSO y SALDO_FAVOR (aplicación de un saldo a favor previo). La recuperación cuenta solo PAGO y DESCUENTO (docs/analisis-lendus-reportes.md D.2).
  */
 enum ClaseTransaccion: string
 {
@@ -18,6 +18,8 @@ enum ClaseTransaccion: string
     case Bonificacion = 'BONIFICACION';
     case Castigo = 'CASTIGO';
     case Reverso = 'REVERSO';
+    /** Aplicación de saldo a favor ya recibido (no cuenta como recuperación: el dinero ya contó como PAGO). */
+    case SaldoAFavor = 'SALDO_FAVOR';
 
     /** Clases admitidas por aplicarPago (afectan «pagado»). */
     public function aplicaComoPago(): bool

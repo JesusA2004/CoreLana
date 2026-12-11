@@ -8,7 +8,6 @@ use App\Dominios\Creditos\Enums\CategoriaConcepto;
 use App\Dominios\Creditos\Modelos\Credito;
 use App\Dominios\Creditos\Modelos\Cuota;
 use App\Dominios\Creditos\Modelos\VersionCondicionesCredito;
-use App\Dominios\MotorFinanciero\Servicios\CalculadoraDevengo;
 use App\Dominios\Productos\Enums\LiquidacionIntereses;
 use App\Nucleo\Dinero\Decimal;
 use Brick\Math\BigDecimal;
@@ -33,7 +32,6 @@ final class CotizadorCredito
     public function __construct(
         private readonly ConfiguracionMotorCredito $configuracion,
         private readonly CalculoMoratorioCredito $moratorio,
-        private readonly CalculadoraDevengo $devengo = new CalculadoraDevengo,
     ) {}
 
     public function totalLiquidacion(Credito $credito, CarbonImmutable $fecha): BigDecimal
@@ -63,9 +61,21 @@ final class CotizadorCredito
         } elseif (! $fecha->greaterThan($cuota->fecha_inicio)) {
             $devengado = $cero;
         } else {
-            $devengado = $this->configuracion->redondeo($credito)->aplicar(
-                $this->devengo->devengarLineal($programado, $cuota->fecha_inicio->toDateTimeImmutable(), $cuota->fecha_vencimiento->toDateTimeImmutable(), $fecha->toDateTimeImmutable())->acumulado
-            );
+            // Lineal por días (ObjetivoDevengo): si la cuota sustituyó a otra en curso, lo heredado
+            // (devengado por la reemplazada hasta la fecha efectiva) más lo propio a F.
+            $acumulado = BigDecimal::zero();
+            foreach ($cuota->conceptos as $cc) {
+                if ($cc->categoria === CategoriaConcepto::InteresOrdinario) {
+                    $obj = ObjetivoDevengo::deFila((object) [
+                        'exigible' => (string) $cc->exigible, 'ajustado' => (string) $cc->ajustado,
+                        'devengo_base' => (string) $cc->devengo_base, 'devengo_monto' => $cc->devengo_monto !== null ? (string) $cc->devengo_monto : null,
+                        'devengo_inicio' => $cc->devengo_inicio?->toDateString(), 'devengo_fin' => $cc->devengo_fin?->toDateString(),
+                        'fecha_inicio' => $cuota->fecha_inicio->toDateString(), 'fecha_vencimiento' => $cuota->fecha_vencimiento->toDateString(),
+                    ]);
+                    $acumulado = $acumulado->plus($obj->base)->plus($obj->en($fecha));
+                }
+            }
+            $devengado = $this->configuracion->redondeo($credito)->aplicar($acumulado);
         }
         $interes = Decimal::max($devengado->minus($pagado), $cero);
         $iva = $version->iva_sobre_interes ? Decimal::monto($interes->multipliedBy($version->iva_tasa)) : $cero;

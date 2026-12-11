@@ -3,6 +3,7 @@
 use App\Dominios\Creditos\Http\Controladores\CarteraControlador;
 use App\Dominios\Creditos\Http\Controladores\ClienteCreditosControlador;
 use App\Dominios\Creditos\Http\Controladores\CreditosControlador;
+use App\Dominios\Creditos\Http\Controladores\PoliticaCarteraControlador;
 use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
 use Illuminate\Support\Facades\Route;
 
@@ -31,6 +32,10 @@ Route::prefix('creditos')->name('creditos.')
         Route::post('traspasos/{traspaso}/ejecutar', [CarteraControlador::class, 'ejecutar'])->whereUuid('traspaso')->name('traspasos.ejecutar');
         Route::post('traspasos/{traspaso}/cancelar', [CarteraControlador::class, 'cancelar'])->whereUuid('traspaso')->name('traspasos.cancelar');
 
+        // Política de cartera (días a vencida, uso del saldo a favor, pago sostenido) por empresa o producto.
+        Route::get('politica-cartera', [PoliticaCarteraControlador::class, 'show'])->name('politica_cartera.show');
+        Route::put('politica-cartera', [PoliticaCarteraControlador::class, 'update'])->name('politica_cartera.update');
+
         // Créditos.
         Route::get('/', [CreditosControlador::class, 'index'])->name('index');
         Route::get('{credito}', [CreditosControlador::class, 'show'])->whereUuid('credito')->name('show');
@@ -40,4 +45,5 @@ Route::prefix('creditos')->name('creditos.')
         Route::get('{credito}/cotizacion-liquidacion', [CreditosControlador::class, 'cotizacion'])->whereUuid('credito')->name('cotizacion');
         Route::post('{credito}/condonaciones', [CreditosControlador::class, 'condonar'])->whereUuid('credito')->name('condonaciones.store');
         Route::post('{credito}/cargos', [CreditosControlador::class, 'cargo'])->whereUuid('credito')->name('cargos.store');
+        Route::post('{credito}/saldo-a-favor/aplicar', [PoliticaCarteraControlador::class, 'aplicarSaldoAFavor'])->whereUuid('credito')->name('saldo_favor.aplicar');
     });

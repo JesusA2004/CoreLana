@@ -71,7 +71,15 @@ Schedule::command('corelana:sincronizacion:reprocesar')->everyFiveMinutes()->wit
 Schedule::command('corelana:reportes:despachar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:reportes:limpiar-expirados')->hourly()->onOneServer();
 Schedule::command('corelana:reportes:particiones --meses=3')->monthlyOn(1, '01:00')->onOneServer();
-Schedule::command('corelana:cortes:cerrar --tipo=cartera,cobranza')->dailyAt('00:30')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:cortes:cerrar --tipo=cartera,cobranza')->dailyAt('01:30')->withoutOverlapping()->onOneServer();
+
+// Créditos: devengo diario de intereses/moratorios y traspaso a cartera vencida (antes del cierre de
+// cortes), y verificación de que los saldos cuadren con sus movimientos.
+Schedule::command('corelana:creditos:devengar')->dailyAt('00:05')->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:creditos:verificar-integridad')->dailyAt('04:30')->withoutOverlapping()->onOneServer();
+
+// Créditos: aplicación automática de saldo a favor al vencimiento (según política de cartera).
+Schedule::command('corelana:creditos:aplicar-saldo-a-favor')->dailyAt('00:45')->withoutOverlapping()->onOneServer();
 
 // Cobranza: evaluación de promesas, recordatorios al cliente, alertas de mora, resumen a supervisores
 // y vencimiento de tareas asignadas a volantes.

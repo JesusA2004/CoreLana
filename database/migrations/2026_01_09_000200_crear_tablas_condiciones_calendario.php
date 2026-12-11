@@ -149,6 +149,11 @@ return new class extends Migration
             $table->decimal('condonado', 24, 2)->default(0);
             $table->decimal('ajustado', 24, 2)->default(0)->comment('Con signo: + aumenta el adeudo, − lo reduce');
             $table->decimal('devengado', 30, 12)->default(0)->comment('Interés ordinario devengado (contable)');
+            // Parámetros del devengo lineal (ObjetivoDevengo): objetivo(d) = monto × (d − inicio)/(fin − inicio).
+            $table->date('devengo_inicio')->nullable()->comment('NULL = fecha_inicio de la cuota; fecha efectiva si hereda devengo de una cuota reemplazada');
+            $table->date('devengo_fin')->nullable()->comment('NULL = fecha_vencimiento; fecha efectiva al congelar (reemplazo/liquidación)');
+            $table->decimal('devengo_base', 30, 12)->default(0)->comment('Devengo heredado de la cuota reemplazada (no se vuelve a devengar)');
+            $table->decimal('devengo_monto', 30, 12)->nullable()->comment('Monto congelado a devengar; NULL = exigible + ajustado − devengo_base');
             $table->decimal('saldo', 24, 2)->storedAs('exigible - pagado - condonado + ajustado');
             $table->timestampsTz();
 

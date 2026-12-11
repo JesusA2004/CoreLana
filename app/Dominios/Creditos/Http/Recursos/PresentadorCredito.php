@@ -11,6 +11,7 @@ use App\Dominios\Creditos\Modelos\MovimientoCredito;
 use App\Dominios\Creditos\Modelos\SaldoCredito;
 use App\Dominios\Creditos\Modelos\TraspasoCartera;
 use App\Dominios\Creditos\Modelos\VersionCondicionesCredito;
+use App\Dominios\Creditos\Servicios\ServicioPagoSostenido;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
 
@@ -44,8 +45,19 @@ final class PresentadorCredito
             'fecha_vencimiento' => $c->fecha_vencimiento?->toDateString(),
             'fecha_liquidacion' => $c->fecha_liquidacion?->toDateString(),
             'saldo' => $c->saldo !== null ? self::saldo($c->saldo) : null,
+            'pago_sostenido' => [
+                'requerido' => $c->pago_sostenido_requerido,
+                'motivo' => $c->pago_sostenido_motivo,
+                'desde' => $c->pago_sostenido_desde?->toDateString(),
+                'pagos_consecutivos' => $c->pagos_sostenidos_consecutivos,
+                'alcanzado' => $c->pago_sostenido_alcanzado_en !== null,
+                'alcanzado_en' => $c->pago_sostenido_alcanzado_en?->toDateString(),
+                'pendiente' => $c->pago_sostenido_requerido && $c->pago_sostenido_alcanzado_en === null,
+            ],
         ];
         if ($detalle) {
+            // Pago sostenido con los umbrales de la política vigente (Regulatorio / Riesgos).
+            $datos['pago_sostenido'] = app(ServicioPagoSostenido::class)->estado($c);
             $datos += [
                 'principal' => (string) $c->principal,
                 'desembolso_neto' => (string) $c->desembolso_neto,

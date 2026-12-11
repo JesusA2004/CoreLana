@@ -41,6 +41,12 @@ final class Permisos implements CatalogoPermisos
 
     public const INTEGRIDAD_VERIFICAR = 'creditos.integridad.verificar';
 
+    public const POLITICA_CARTERA_VER = 'creditos.politica_cartera.ver';
+
+    public const POLITICA_CARTERA_CONFIGURAR = 'creditos.politica_cartera.configurar';
+
+    public const SALDO_FAVOR_APLICAR = 'creditos.saldo_favor.aplicar';
+
     /** App cliente: solo sus propios créditos (sin ámbito organizacional; el dominio filtra por persona). */
     public const CLIENTE_CONSULTAR = 'creditos.cliente.consultar';
 
@@ -62,6 +68,9 @@ final class Permisos implements CatalogoPermisos
             self::TRASPASO_AUTORIZAR => ['descripcion' => 'Autorizar traspasos de cartera (no los propios)', 'sensible' => true],
             self::TRASPASO_EJECUTAR => ['descripcion' => 'Ejecutar traspasos de cartera autorizados'],
             self::INTEGRIDAD_VERIFICAR => ['descripcion' => 'Ejecutar la conciliación saldos ↔ movimientos'],
+            self::POLITICA_CARTERA_VER => ['descripcion' => 'Consultar la política de cartera (días a vencida, saldo a favor, pago sostenido)'],
+            self::POLITICA_CARTERA_CONFIGURAR => ['descripcion' => 'Configurar la política de cartera por empresa o producto', 'sensible' => true],
+            self::SALDO_FAVOR_APLICAR => ['descripcion' => 'Aplicar a solicitud el saldo a favor del crédito a sus cuotas', 'sensible' => true],
             self::CLIENTE_CONSULTAR => ['descripcion' => 'App cliente: consultar sus créditos, calendario, saldo y cuenta de depósito'],
         ];
     }
