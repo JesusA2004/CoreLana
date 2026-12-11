@@ -5,12 +5,12 @@ namespace App\Nucleo\Idempotencia;
 use Symfony\Component\HttpKernel\Exception\HttpException;
 
 /**
- * 422: clave reutilizada con contenido distinto o clave inválida.
+ * 409: clave de idempotencia reutilizada con contenido distinto o inválida (docs/api.md).
  */
 final class ConflictoIdempotencia extends HttpException
 {
     public function __construct(string $mensaje)
     {
-        parent::__construct(422, $mensaje);
+        parent::__construct(409, $mensaje);
     }
 }

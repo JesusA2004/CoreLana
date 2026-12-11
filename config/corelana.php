@@ -13,6 +13,11 @@ return [
     */
     'rls_habilitado' => (bool) env('CORELANA_RLS', false),
 
+    /*
+    | Proxies de confianza (solo las subredes del balanceador). Ej.: "10.0.0.0/8,172.16.0.0/12".
+    */
+    'proxies_confianza' => array_values(array_filter(explode(',', (string) env('TRUSTED_PROXIES', '')))),
+
     'idempotencia' => [
         'horas_vigencia' => (int) env('CORELANA_IDEMPOTENCIA_HORAS', 72),
     ],

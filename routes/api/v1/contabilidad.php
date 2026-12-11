@@ -4,6 +4,7 @@ use App\Dominios\Contabilidad\Http\Controladores\CatalogoControlador;
 use App\Dominios\Contabilidad\Http\Controladores\PeriodosControlador;
 use App\Dominios\Contabilidad\Http\Controladores\PolizasControlador;
 use App\Dominios\Contabilidad\Http\Controladores\ReportesControlador;
+use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -12,7 +13,7 @@ use Illuminate\Support\Facades\Route;
 | Cada acción verifica su permiso con App\Nucleo\Seguridad\Autorizador (ver Permisos.php).
 | Operaciones de escritura financiera exigen cabecera Idempotency-Key.
 */
-Route::middleware(['auth:sanctum'])
+Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])
     ->prefix('contabilidad')
     ->name('contabilidad.')
     ->group(function () {

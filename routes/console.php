@@ -67,3 +67,6 @@ Artisan::command('corelana:idempotencia:purgar', function () {
 Schedule::command('corelana:outbox:publicar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:auditoria:particiones')->daily()->onOneServer();
 Schedule::command('corelana:idempotencia:purgar')->hourly()->withoutOverlapping()->onOneServer();
+
+// Personas: altas/cambios/bajas de colaboradores desde People.
+Schedule::command('corelana:people:sincronizar --todas')->hourly()->withoutOverlapping()->onOneServer();

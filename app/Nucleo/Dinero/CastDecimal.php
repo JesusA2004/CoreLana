@@ -23,11 +23,17 @@ use InvalidArgumentException;
  */
 final class CastDecimal implements CastsAttributes
 {
+    /** @var int<0, max> */
     private int $escala;
 
     public function __construct(int|string $escala = Decimal::ESCALA_MONTO)
     {
-        $this->escala = (int) $escala;
+        $valor = (int) $escala;
+        if ($valor < 0) {
+            throw new InvalidArgumentException("La escala decimal no puede ser negativa: [{$escala}]");
+        }
+
+        $this->escala = $valor;
     }
 
     public function get(Model $model, string $key, mixed $value, array $attributes): ?BigDecimal

@@ -8,11 +8,16 @@ use Illuminate\Database\Eloquent\Scope;
 
 /**
  * Scope global: toda consulta de un modelo multiempresa se filtra por la empresa en contexto.
+ *
+ * @template TModel of Model
+ *
+ * @implements Scope<TModel>
  */
 final class AlcanceEmpresa implements Scope
 {
     /**
-     * @param  Builder<Model>  $builder
+     * @param  Builder<covariant TModel>  $builder
+     * @param  TModel  $model
      */
     public function apply(Builder $builder, Model $model): void
     {

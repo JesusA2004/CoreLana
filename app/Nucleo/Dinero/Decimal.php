@@ -90,6 +90,8 @@ final class Decimal
 
     /**
      * División con escala intermedia (nunca pierde precisión por defecto del runtime).
+     *
+     * @param  int<0, max>  $escala
      */
     public static function dividir(BigNumber|int|string $a, BigNumber|int|string $b, int $escala = self::ESCALA_INTERMEDIA): BigDecimal
     {
@@ -98,6 +100,8 @@ final class Decimal
 
     /**
      * Representación canónica para persistir/serializar (sin notación científica).
+     *
+     * @param  int<0, max>  $escala
      */
     public static function texto(BigNumber|int|string|null $valor, int $escala = self::ESCALA_MONTO, RoundingMode $modo = self::REDONDEO_POR_DEFECTO): string
     {

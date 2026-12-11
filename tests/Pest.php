@@ -44,6 +44,8 @@ expect()->extend('toBeOne', function () {
 |
 */
 
+require_once __DIR__.'/Soporte/Seguridad.php';
+
 function something()
 {
     // ..

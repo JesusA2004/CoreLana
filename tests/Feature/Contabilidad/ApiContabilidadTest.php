@@ -6,6 +6,7 @@ use App\Dominios\Contabilidad\Modelos\Poliza;
 use App\Dominios\Contabilidad\Permisos;
 use App\Dominios\Contabilidad\Servicios\MotorContabilizacion;
 use App\Dominios\Organizacion\Modelos\Empresa;
+use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
 use App\Models\User;
 use App\Nucleo\Seguridad\Autorizador;
 use App\Nucleo\Tenancy\ContextoEmpresa;
@@ -18,6 +19,10 @@ beforeEach(function () {
     app()->instance(Autorizador::class, $this->autorizador);
     $this->usuario = User::factory()->create();
     Sanctum::actingAs($this->usuario, ['*']);
+
+    // El contexto de empresa lo fija el middleware de Seguridad (dispositivo, suscripción),
+    // probado en su propio dominio; aquí se fija directamente.
+    $this->withoutMiddleware(EstablecerContextoEmpresa::class);
 });
 
 function contCuerpoPoliza(array $extra = []): array
@@ -59,7 +64,8 @@ it('crea y contabiliza una póliza manual de forma idempotente', function () {
         ->and(Poliza::query()->count())->toBe(1)
         ->and($this->autorizador->verificados)->toContain(Permisos::POLIZA_CREAR, Permisos::POLIZA_CONTABILIZAR);
 
-    $this->postJson('/api/v1/contabilidad/polizas', contCuerpoPoliza(['concepto' => 'otro']), ['Idempotency-Key' => 'pol-1'])->assertUnprocessable();
+    // Misma clave con contenido distinto: 409 (docs/api.md, conflicto de idempotencia).
+    $this->postJson('/api/v1/contabilidad/polizas', contCuerpoPoliza(['concepto' => 'otro']), ['Idempotency-Key' => 'pol-1'])->assertConflict();
 });
 
 it('rechaza montos numéricos JSON y pólizas descuadradas sin dejar rastro', function () {

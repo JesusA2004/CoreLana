@@ -50,6 +50,16 @@ Cada tabla tiene UN dominio dueño. Solo el dueño crea/edita su migración. Par
 | 2026_01_16_* | Comunicaciones | plantillas_mensaje, programaciones_recordatorio, notificaciones, dispositivos_push, envios_notificacion, preferencias_notificacion |
 | 2026_01_17_* | Cortes y reportes | cortes_cartera, snapshots_cartera, solicitudes_reporte, exportaciones |
 | 2026_01_18_* | Sincronización móvil | paquetes_sincronizacion, cambios_sincronizacion, operaciones_offline |
+| 2026_01_19_* | Gastos (egresos/OPEX) | categorias_gasto (con clasificación KPI/OPEX), gastos, autorizaciones de gasto, comprobantes; aplicación en caja vía ServicioCaja |
+| 2026_01_20_* | Fondeo y grupos | fuentes_fondeo (fondeadores/fondos), lineas_fondeo, pasivos de fondeo; grupos_solidarios, integrantes_grupo (día/hora de reunión, ciclo) |
+| 2026_01_21_* | Regulatorio | reportes regulatorios (buró mensual, CONDUSEF REUNE/REDECO, PLD/UIF) como layouts generados desde cortes |
+
+## Paridad con Lendus (obligatoria)
+CoreLana reemplaza a Lendus. `docs/analisis-lendus-reportes.md` contiene el diccionario de las 286 columnas de sus exportaciones (Colocación, Ingresos Cobranza, Analítico de Saldos, Gastos, Empleados), las reglas de negocio detectadas y los **requisitos de datos por dominio (sección F)**: todo agente de Créditos, Desembolsos, Pagos, Cobranza, Gastos y Reportes debe leerla y cubrir esos campos desde su migración original.
+- Se debe producir una **"Exportación compatible Lendus"** con los mismos layouts (sección C.2) para que el sistema Reportes y las hojas de cálculo de los usuarios sigan funcionando, más los reportes mejorados propios.
+- Clase de transacción en aplicaciones de pago (PAGO / DESCUENTO / CONDONACION / ...), excedentes y pagos adelantados explícitos, porcentaje de ingreso de seguros de terceros configurable por producto.
+- Calendario de periodos de reporte configurable por empresa (p. ej. mes operativo de 4 semanas, P01–P13) además de meses naturales.
+- Diferencia con Lendus: un pago extemporáneo se reporta en el siguiente corte abierto (ADR 0005) y la exportación incluye ambas fechas y la marca "Extemporáneo".
 
 ## Reglas no negociables
 1. **Dinero**: nunca float/double. PHP: `App\Nucleo\Dinero\Decimal` (brick/math). Eloquent: `CastDecimal::class.':2'`. PostgreSQL: montos `NUMERIC(24,2)`, tasas `NUMERIC(20,12)` (fracción: 0.6 = 60 %), devengos/acumulados `NUMERIC(30,12)`. Intermedios en memoria con escala 20. JSON/API: montos como **cadena** decimal. El frontend nunca es autoridad de cálculo.
