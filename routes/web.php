@@ -9,3 +9,10 @@ Route::middleware(['auth', 'verified'])->group(function () {
 });
 
 require __DIR__.'/settings.php';
+
+/*
+| Rutas web de cada dominio: routes/dominios/<dominio>.php
+*/
+foreach (glob(__DIR__.'/dominios/*.php') ?: [] as $archivo) {
+    require $archivo;
+}

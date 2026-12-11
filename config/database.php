@@ -87,16 +87,47 @@ return [
         'pgsql' => [
             'driver' => 'pgsql',
             'url' => env('DB_URL'),
-            'host' => env('DB_HOST', '127.0.0.1'),
+            // Réplicas de lectura opcionales. Sin DB_READ_HOST todo va al primario.
+            // 'sticky' garantiza lectura-posterior-a-escritura dentro de la misma solicitud.
+            // Las operaciones financieras críticas SIEMPRE leen del primario (ver docs/postgresql.md).
+            'read' => [
+                'host' => array_filter(explode(',', (string) env('DB_READ_HOST', env('DB_HOST', '127.0.0.1')))),
+            ],
+            'write' => [
+                'host' => [env('DB_HOST', '127.0.0.1')],
+            ],
+            'sticky' => true,
             'port' => env('DB_PORT', '5432'),
-            'database' => env('DB_DATABASE', 'laravel'),
-            'username' => env('DB_USERNAME', 'root'),
+            'database' => env('DB_DATABASE', 'corelana'),
+            'username' => env('DB_USERNAME', 'corelana'),
             'password' => env('DB_PASSWORD', ''),
             'charset' => env('DB_CHARSET', 'utf8'),
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => 'public',
             'sslmode' => env('DB_SSLMODE', 'prefer'),
+            // PostGIS crea esta tabla; migrate:fresh no debe borrarla.
+            'dont_drop' => ['spatial_ref_sys'],
+            // Con PgBouncer en modo transacción no hay prepared statements de servidor.
+            'options' => env('DB_PGBOUNCER', false) ? [PDO::ATTR_EMULATE_PREPARES => true] : [],
+        ],
+
+        // Conexión de solo lectura para reportes masivos y analítica.
+        // Apunta a una réplica de PostgreSQL (DB_REPORTES_HOST). Nunca usar para validar
+        // saldos, pagos, desembolsos ni autorizaciones (posible retraso de réplica).
+        'reportes' => [
+            'driver' => 'pgsql',
+            'host' => env('DB_REPORTES_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('DB_REPORTES_PORT', env('DB_PORT', '5432')),
+            'database' => env('DB_REPORTES_DATABASE', env('DB_DATABASE', 'corelana')),
+            'username' => env('DB_REPORTES_USERNAME', env('DB_USERNAME', 'corelana')),
+            'password' => env('DB_REPORTES_PASSWORD', env('DB_PASSWORD', '')),
+            'charset' => 'utf8',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'search_path' => 'public',
+            'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'options' => env('DB_PGBOUNCER', false) ? [PDO::ATTR_EMULATE_PREPARES => true] : [],
         ],
 
         'sqlsrv' => [

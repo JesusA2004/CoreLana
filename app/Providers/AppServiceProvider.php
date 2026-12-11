@@ -2,7 +2,9 @@
 
 namespace App\Providers;
 
+use App\Nucleo\Tenancy\ContextoEmpresa;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\ServiceProvider;
@@ -15,7 +17,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Contexto de empresa reiniciado por solicitud/job (seguro con Octane y workers).
+        $this->app->scoped(ContextoEmpresa::class);
     }
 
     /**
@@ -24,6 +27,9 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+
+        // Fuera de producción: detectar N+1, atributos inexistentes y asignación masiva silenciosa.
+        Model::shouldBeStrict(! app()->isProduction());
     }
 
     /**

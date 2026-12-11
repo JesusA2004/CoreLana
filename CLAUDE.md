@@ -1,0 +1,100 @@
+# CoreLana — Core financiero multiempresa
+
+Contrato obligatorio para cualquier agente o persona que modifique este repositorio.
+Si algo aquí contradice el código, el código está mal o este archivo debe actualizarse en el mismo commit.
+
+## Stack
+- Laravel 13, PHP 8.4, Inertia v3 + Vue 3.5 + TypeScript estricto, Tailwind v4, shadcn-vue (reka-ui), Pest 5.
+- PostgreSQL 18 + PostGIS 3.7 (desarrollo: portable en `C:\Users\Jesus\corelana-runtime`, ver docs/infraestructura.md). **Nunca SQLite/MySQL.**
+- Paquetes base: spatie/laravel-permission, laravel/sanctum, laravel/fortify, brick/math, spatie/browsershot (+ puppeteer) para PDF, predis, maplibre-gl.
+- Redis / Horizon / Reverb: solo en infraestructura Linux (docker/VPS). En Windows local: colas y caché `database`.
+- UI: especificación en docs/diseno-ui.md y docs/frontend-modulos.md. La UI se construye al final; primero dominio, API y pruebas.
+- Apps Android/iOS (Expo) son otra fase: **por ahora solo la API** que consumirán.
+
+## Estructura
+```
+app/Nucleo/                 Núcleo compartido (NO duplicar): Dinero, Tenancy, Idempotencia, Folios, Auditoria, Outbox, Observabilidad, Seguridad (contratos)
+app/Dominios/<Dominio>/
+    Modelos/  Enums/  Datos/ (DTOs readonly)  Acciones/ (casos de uso, 1 clase = 1 operación)
+    Servicios/  Politicas/  Eventos/  Escuchas/ (auto-descubiertos)  Consola/ (comandos auto-registrados)
+    Http/Controladores/  Http/Solicitudes/  Http/Recursos/   Permisos.php (catálogo de permisos del dominio)
+routes/dominios/<dominio>.php   rutas web (Inertia) — se cargan solas
+routes/api/v1/<dominio>.php     rutas API — se cargan solas bajo /api/v1, nombre api.v1.*
+database/migrations/            nombres descriptivos en español, rango de fecha por dominio (abajo)
+tests/Unit/<Dominio>  tests/Feature/<Dominio>
+docs/                           documentación permanente en español
+```
+Nombres de dominio, tablas, columnas, clases y métodos de negocio: **en español**. Infra de Laravel conserva sus nombres.
+
+## Dominios, propietarios de tablas y rango de migraciones
+Cada tabla tiene UN dominio dueño. Solo el dueño crea/edita su migración. Para referenciar tablas de otro dominio se usa FK al nombre acordado aquí. Mientras no haya despliegue persistente se **editan** las migraciones originales (no migraciones correctivas).
+
+| Prefijo de migración | Dominio | Tablas principales |
+|---|---|---|
+| 0001_01_01_* | Laravel base | users, cache, jobs, personal_access_tokens |
+| 2026_01_01_* | Núcleo | corporativos, empresas, claves_idempotencia, secuencias_folios, bitacoras_auditoria (particionada), eventos_outbox, eventos_procesados |
+| 2026_01_02_* | Organización + SaaS | regiones, zonas, sucursales, tipos_nodo, nodos_operativos, geocercas, horarios_operacion, dispositivos, planes, suscripciones, modulos_empresa, configuraciones |
+| 2026_01_03_* | Seguridad | tablas spatie (teams = empresa_id), asignaciones_organizacionales, limites_autorizacion, solicitudes_autorizacion, aprobaciones_autorizacion, delegaciones |
+| 2026_01_04_* | Personas | personas, personas_fisicas, personas_morales, identificaciones, domicilios, contactos, clientes, colaboradores, puestos, referencias, avales, relaciones_personas, documentos, consentimientos, bloqueos_personas, invitaciones_registro (QR), integraciones_people |
+| 2026_01_05_* | Productos | productos_crediticios, versiones_producto, reglas_tasa (condicionales), cargos_producto, seguros_producto, politicas_producto, calendarios_operativos, dias_inhabiles |
+| 2026_01_06_* | Contabilidad | catalogos_contables, cuentas_contables, centros_costos, periodos_contables, polizas, partidas_contables, reglas_contabilizacion, cierres_contables |
+| 2026_01_07_* | Tesorería | bancos, cuentas_bancarias (incl. cuentas de depósito para clientes), movimientos_bancarios, estados_cuenta_bancarios, conciliaciones_bancarias, remesas, fondeos |
+| 2026_01_08_* | Originación | prospectos, solicitudes_credito, evaluaciones_crediticias, visitas_investigacion, dictamenes, comites, sesiones_comite, aprobaciones_credito, contratos |
+| 2026_01_09_* | Créditos | creditos, versiones_condiciones_credito, calendarios_pago, cuotas, conceptos_cuota, movimientos_credito, devengos, saldos_credito, historial_estado_credito |
+| 2026_01_10_* | Desembolsos | solicitudes_desembolso, desembolsos, intentos_desembolso, conciliaciones_desembolso |
+| 2026_01_11_* | Caja | cajas, sesiones_caja, movimientos_caja, transferencias_caja, arqueos_caja, denominaciones, cortes_caja, diferencias_caja |
+| 2026_01_12_* | Pagos | medios_pago, pagos, detalles_pago, aplicaciones_pago, recibos, reversos_pago, conciliaciones_pago |
+| 2026_01_13_* | Cobranza y territorio | rutas, asignaciones_cartera, gestiones_cobranza, visitas_cobranza, promesas_pago, convenios_pago, jornadas_campo, puntos_rastreo (particionada), alertas_geocerca, evidencias |
+| 2026_01_14_* | Reestructuras | solicitudes_reestructura, simulaciones_reestructura, reestructuras, condonaciones, relaciones_creditos |
+| 2026_01_15_* | Riesgos y buró | politicas_riesgo, consultas_buro, proveedores_buro, alertas_riesgo, listas_control |
+| 2026_01_16_* | Comunicaciones | plantillas_mensaje, programaciones_recordatorio, notificaciones, dispositivos_push, envios_notificacion, preferencias_notificacion |
+| 2026_01_17_* | Cortes y reportes | cortes_cartera, snapshots_cartera, solicitudes_reporte, exportaciones |
+| 2026_01_18_* | Sincronización móvil | paquetes_sincronizacion, cambios_sincronizacion, operaciones_offline |
+
+## Reglas no negociables
+1. **Dinero**: nunca float/double. PHP: `App\Nucleo\Dinero\Decimal` (brick/math). Eloquent: `CastDecimal::class.':2'`. PostgreSQL: montos `NUMERIC(24,2)`, tasas `NUMERIC(20,12)` (fracción: 0.6 = 60 %), devengos/acumulados `NUMERIC(30,12)`. Intermedios en memoria con escala 20. JSON/API: montos como **cadena** decimal. El frontend nunca es autoridad de cálculo.
+2. **Multiempresa**: toda tabla de negocio tiene `empresa_id` NOT NULL con FK, índices compuestos que empiezan por `empresa_id`, y su modelo usa `PerteneceAEmpresa` (falla cerrado sin contexto). Únicos de negocio incluyen `empresa_id`. Jobs transportan `empresaId` y usan `MantenerContextoEmpresa`. Llaves de caché, archivos (`empresas/{uuid}/...`), exportaciones y eventos incluyen la empresa.
+3. **Identificadores**: PK interna bigint; `uuid` público (UUIDv7, trait `TieneUuidPublico`) en entidades expuestas. Nunca exponer `id` interno en API/URLs.
+4. **Transacciones financieras**: `DB::transaction` + `lockForUpdate()` sobre la fila del agregado (crédito, sesión de caja, cuenta) en orden consistente para evitar deadlocks; invariantes reforzados con CHECK/UNIQUE/triggers en PostgreSQL. Redis nunca es fuente de verdad ni mecanismo final de integridad.
+5. **Idempotencia**: toda operación financiera expuesta (pago, desembolso, apertura/cierre de caja, transferencia, reverso, sincronización móvil) usa `App\Nucleo\Idempotencia\Idempotencia::ejecutar()` con la cabecera `Idempotency-Key`.
+6. **Folios**: `App\Nucleo\Folios\Folios::siguiente(serie, ambito)` dentro de la transacción. Nunca `MAX(id)+1`.
+7. **Auditoría**: `App\Nucleo\Auditoria\Auditoria::registrar()` en la misma transacción en toda operación sensible. Nunca registrar secretos ni PII completa.
+8. **Eventos**: efectos derivados (contabilidad asíncrona, notificaciones, snapshots) vía `App\Nucleo\Outbox\Outbox::registrar()` dentro de la transacción; consumidores con `ProcesadorIdempotente::unaVez()`. Nombre de evento: `<dominio>.<hecho_en_pasado>` (p. ej. `pagos.pago_aplicado`).
+9. **Inmutabilidad**: movimientos financieros, partidas contabilizadas, recibos, bitácoras: nunca UPDATE/DELETE. Trigger `corelana_prohibir_modificacion()` (ya existe). Correcciones = reversos/compensaciones autorizadas que referencian al original.
+10. **Máquinas de estado explícitas** (Enum con transiciones permitidas + historial) para solicitudes, créditos, desembolsos, sesiones de caja, reestructuras, reportes.
+11. **Fechas**: `timestamptz` siempre; fechas de negocio (`fecha_valor`, `fecha_corte`) como `date` en la zona horaria de la empresa. Todo movimiento financiero distingue `fecha_valor` (a qué día corresponde) de `registrado_en` (cuándo entró). Ver regla de cortes.
+12. **Lecturas**: operaciones financieras leen del primario. La conexión `reportes` (réplica) solo para reportes/analítica.
+13. **Autorización en backend siempre** (ver Seguridad). Los botones no autorizan.
+14. **Pruebas**: Pest contra PostgreSQL real. Cada agente usa SU base de pruebas: `DB_DATABASE=corelana_tN php artisan test ...` (N asignado en la tarea). Pruebas financieras con resultados esperados calculados de forma independiente (a mano/hoja de cálculo documentada), no con el mismo código.
+15. **Sin datos estáticos** que simulen funcionalidades terminadas. Sin llamadas a proveedores reales (pagos, buró, push, correo) en pruebas: adaptadores + simuladores sandbox.
+16. Sin Google Maps. Mapas: MapLibre GL 6 + `VITE_MAPA_ESTILO_URL`; geoespacial en PostGIS (`geography(Point,4326)`, índices GiST). Ver docs/geolocalizacion.md.
+17. No editar archivos con Set-Content/Out-File de PowerShell 5.1 (agrega BOM y daña acentos). Usar las herramientas Write/Edit.
+
+## Seguridad y permisos (contrato)
+- Permisos por acción, nombre `<dominio>.<recurso>.<accion>` (p. ej. `pagos.pago.aplicar`, `caja.sesion.abrir`, `creditos.credito.ver`). **Toda acción tiene permiso**, incluidas consultas y exportaciones.
+- Cada dominio declara su catálogo en `app/Dominios/<D>/Permisos.php` implementando `App\Nucleo\Seguridad\CatalogoPermisos`. Seguridad sincroniza los catálogos a spatie (teams = empresa).
+- Verificación: `App\Nucleo\Seguridad\Autorizador::verificar($usuario, $permiso, ?AmbitoOperacion $ambito, ?BigDecimal $monto)` — valida permiso + ámbito organizacional (empresa/región/zona/sucursal/nodo/caja) + límite por monto + segregación (nadie aprueba lo propio) + autorización dual cuando la política lo exige.
+- Roles base: superadministrador (plataforma), administrador_empresa, director, gerente_regional, gerente_sucursal, supervisor, analista_credito, comite, ejecutivo, cajero, gestor, tesorero, contador, auditor, cliente (app). Roles configurables por empresa.
+
+## Requisitos de negocio transversales (pedidos por el dueño del producto)
+- **Personas (modelo party)**: una persona existe una vez por empresa (dedupe por hash de CURP/RFC). Cliente, colaborador, aval, referencia, representante legal son ROLES de la persona. Una persona puede ser colaborador y cliente a la vez sin duplicarse. PII cifrada + hash de búsqueda + enmascarado.
+- **Colaboradores**: CRUD propio e independiente + conector a la API de People (proyecto local `C:\wamp64\www\capacitaciones`, solo lectura de su código) para altas/bajas; una baja revoca accesos/cajas/dispositivos.
+- **Personas bloqueadas**: bloqueos sobre la persona (impago, castigo, fraude, PLD, comité) con vigencia, autorización y levantamiento auditado; se verifican en originación, renovación y desembolso.
+- **Registro de cliente en app solo por QR** emitido por el gestor/sistema para una persona que ya es cliente con crédito (token de un solo uso, con vigencia, ligado a persona y empresa, revocable). No existe auto-registro abierto.
+- **API del cliente**: estado de cuenta, calendario, pagos, contrato (PDF), y **cuenta bancaria de depósito vigente** leída en tiempo real desde tesorería (si se cambia en el core, la app ve la nueva al instante; con referencia de pago por crédito).
+- **PDF con Browsershot**: estados de cuenta, historial de pagos, contrato, recibos, calendario, convenios de reestructura. Plantillas Blade dedicadas, generación en cola para lotes.
+- **Tasas condicionales configurables**: reglas por versión de producto (por rango de monto, plazo, frecuencia, segmento/ciclo del cliente, sucursal, etc.) con prioridad y vigencia; el motor resuelve la tasa y guarda la regla aplicada en las condiciones del crédito.
+- **Conceptos configurables**: cargos al inicio, cargos adicionales, comisiones, seguros, IVA, moratorios: todos como conceptos con reglas de cálculo, orden de prelación de pago y cuenta contable; todos aparecen en reportes.
+- **Renovaciones y reestructuras** sin sobrescribir el crédito original (nueva versión de condiciones y de calendario, relación entre créditos).
+- **Cortes**: cortes de cartera/cobranza cerrados e inmutables. Un movimiento registrado después del cierre de un corte (aunque su `fecha_valor` sea anterior) se reporta en el SIGUIENTE corte. Snapshots por corte; un reporte de un corte pasado siempre da el mismo resultado.
+- **Reportes masivos** (Excel/PDF por sucursal, general, cobranza, mora, seguros, intereses, cargos): siempre asíncronos en cola `reportes` con concurrencia limitada, streaming por cursor/lotes, progreso visible, archivo en almacenamiento S3-compatible, conexión `reportes` (réplica).
+- **Comunicaciones**: push (app gestor y app cliente, según el tipo de usuario), correo al cliente (pago recibido, recibo), recordatorios de pago automáticos programables (mensaje/plantilla, periodicidad, audiencia/segmento, canal).
+- **Buró de crédito**: adaptadores por proveedor con API key cifrada por empresa, consentimiento previo obligatorio, resultado almacenado y auditado, simulador para pruebas.
+- **Operación offline del gestor**: antes de salir a ruta descarga catálogos, cartera asignada, ruta, cobros del día y actualizaciones (paquete de sincronización versionado e incremental). En campo opera offline; las operaciones capturadas offline son PENDIENTES hasta sincronizar (idempotentes, nunca confirman saldos definitivos localmente).
+- **Rastreo en jornada**: solo durante jornada laboral activa y con aviso; puntos GPS con precisión y origen; si sale de su geocerca/ruta permitida: aviso al gestor y alerta automática a su gerente. Sin rastreo fuera de jornada.
+
+## Comandos
+- Arrancar PostgreSQL local: `C:\Users\Jesus\corelana-runtime\pgsql\bin\pg_ctl.exe -D C:\Users\Jesus\corelana-runtime\data -l C:\Users\Jesus\corelana-runtime\postgres.log start`
+- Pruebas: `php artisan test` (usa `corelana_testing`); aisladas: `DB_DATABASE=corelana_tN php artisan test tests/Feature/<Dominio>`
+- Estilo: `vendor/bin/pint <rutas propias>`; análisis: `vendor/bin/phpstan analyse` (nivel 7)
+- Git: commits descriptivos en español, push directo a `main` (sin ramas en esta etapa).
