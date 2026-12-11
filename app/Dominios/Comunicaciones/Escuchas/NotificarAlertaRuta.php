@@ -17,14 +17,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 /**
- * territorio.alerta_fuera_de_ruta → push + bandeja al gestor (aviso) y a sus responsables
- * (gerente/supervisor). territorio.alerta_cerrada → aviso de cierre a los mismos.
+ * rutas.alerta_fuera_de_ruta → push + bandeja al gestor (aviso) y a sus responsables
+ * (gerente/supervisor). rutas.alerta_cerrada → aviso de cierre a los mismos.
  *
  * Carga esperada (docs/comunicaciones.md; se consume a la defensiva):
  *   alerta_uuid, gestor_usuario_uuid, destinatarios_usuarios_uuids[] (responsables),
  *   descripcion?, ocurrida_en? (ISO-8601)
  */
-final class NotificarAlertaTerritorio
+final class NotificarAlertaRuta
 {
     use ConsumidorOutbox;
 
@@ -35,7 +35,7 @@ final class NotificarAlertaTerritorio
 
     protected function tipos(): array
     {
-        return ['territorio.alerta_fuera_de_ruta', 'territorio.alerta_cerrada'];
+        return ['rutas.alerta_fuera_de_ruta', 'rutas.inconsistencia_detectada', 'rutas.alerta_cerrada'];
     }
 
     protected function procesar(EventoOutbox $evento): void
@@ -43,6 +43,22 @@ final class NotificarAlertaTerritorio
         $carga = $evento->carga;
         $gestorUuid = self::cadena($carga, ['gestor_usuario_uuid', 'usuario_gestor_uuid', 'gestor_uuid', 'usuario_uuid']);
         $responsables = [];
+
+        // Contrato de Rutas v1 (docs/rutas.md): destinatarios = {gestor: [uuid], supervisores: [uuid]}.
+        $destinatarios = $carga['destinatarios'] ?? null;
+        if (is_array($destinatarios) && (isset($destinatarios['gestor']) || isset($destinatarios['supervisores']))) {
+            foreach ((array) ($destinatarios['gestor'] ?? []) as $uuid) {
+                if (is_string($uuid) && $uuid !== '') {
+                    $gestorUuid ??= $uuid;
+                }
+            }
+            foreach ((array) ($destinatarios['supervisores'] ?? []) as $uuid) {
+                if (is_string($uuid) && $uuid !== '') {
+                    $responsables[] = $uuid;
+                }
+            }
+            unset($carga['destinatarios']);
+        }
 
         foreach (['destinatarios_usuarios_uuids', 'responsables_usuarios_uuids', 'gerentes_usuarios_uuids', 'supervisores_usuarios_uuids', 'destinatarios_uuids', 'destinatarios'] as $clave) {
             foreach ((array) ($carga[$clave] ?? []) as $item) {
@@ -67,8 +83,8 @@ final class NotificarAlertaTerritorio
             'descripcion' => self::cadena($carga, ['descripcion', 'motivo', 'tipo_alerta']) ?? 'Fuera de la ruta o geocerca asignada',
             'hora' => ($ocurrida !== null ? CarbonImmutable::parse($ocurrida) : CarbonImmutable::now())->setTimezone($zona)->format('H:i'),
         ]];
-        $enlace = ['pantalla' => 'alerta_territorio', 'alerta_uuid' => self::cadena($carga, ['alerta_uuid', 'uuid']) ?? (string) $evento->agregadoId, 'tipo' => $evento->tipo];
-        $abierta = $evento->tipo === 'territorio.alerta_fuera_de_ruta';
+        $enlace = ['pantalla' => 'alerta_ruta', 'alerta_uuid' => self::cadena($carga, ['alerta_uuid', 'uuid']) ?? (string) $evento->agregadoId, 'tipo' => $evento->tipo];
+        $abierta = $evento->tipo !== 'rutas.alerta_cerrada';
 
         $envios = [];
         if ($gestorUuid !== null) {
@@ -83,7 +99,7 @@ final class NotificarAlertaTerritorio
         foreach ($envios as $uuid => $plantilla) {
             $usuarioId = $usuarios->get($uuid)->id ?? null;
             if ($usuarioId === null) {
-                Log::warning('comunicaciones.alerta_territorio.destinatario_inexistente', ['evento' => $evento->uuid]);
+                Log::warning('comunicaciones.alerta_ruta.destinatario_inexistente', ['evento' => $evento->uuid]);
 
                 continue;
             }
@@ -100,7 +116,7 @@ final class NotificarAlertaTerritorio
                     'evento:'.$evento->tipo,
                 );
             } catch (ErrorComunicaciones $e) {
-                Log::warning('comunicaciones.alerta_territorio.omitida', ['evento' => $evento->uuid, 'motivo' => $e->getMessage()]);
+                Log::warning('comunicaciones.alerta_ruta.omitida', ['evento' => $evento->uuid, 'motivo' => $e->getMessage()]);
             }
         }
     }

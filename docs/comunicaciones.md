@@ -100,8 +100,8 @@ productoUuid, grupoUuid, segmento, referenciaPago, clabeEnmascarada, bancoDeposi
 ## Eventos consumidos (`Escuchas/`, `ProcesadorIdempotente::unaVez`)
 | Evento | Acción | Carga esperada |
 |---|---|---|
-| `territorio.alerta_fuera_de_ruta` | push + bandeja (alta) al gestor y a responsables | `alerta_uuid`, `gestor_usuario_uuid`, `destinatarios_usuarios_uuids[]`, `descripcion?`, `ocurrida_en?` (ISO-8601). Se aceptan también `destinatarios: [{usuario_uuid, rol}]` (rol `gestor` = gestor), `gerentes_usuarios_uuids`, `supervisores_usuarios_uuids`, `usuario_uuid`. |
-| `territorio.alerta_cerrada` | aviso de cierre a los mismos | misma carga (`cerrada_en?`) |
+| `rutas.alerta_fuera_de_ruta` | push + bandeja (alta) al gestor y a responsables | `alerta_uuid`, `gestor_usuario_uuid`, `destinatarios_usuarios_uuids[]`, `descripcion?`, `ocurrida_en?` (ISO-8601). Se aceptan también `destinatarios: [{usuario_uuid, rol}]` (rol `gestor` = gestor), `gerentes_usuarios_uuids`, `supervisores_usuarios_uuids`, `usuario_uuid`. |
+| `rutas.alerta_cerrada` | aviso de cierre a los mismos | misma carga (`cerrada_en?`) |
 | `personas.cliente_registrado_en_app` | bienvenida bandeja + push + correo | `usuario_id`, `persona_uuid`, `cliente_uuid` |
 | `pagos.pago_aplicado` | recibo correo + push + bandeja (transaccional) | `pago_uuid`, `credito_uuid`, `monto` ("1250.00"), `fecha` (Y-m-d), `cliente_persona_id` (o `cliente_persona_uuid`), `credito_folio?`, `folio_recibo?`, `recibo_uuid?`. Sin persona en la empresa → no hace nada. |
 

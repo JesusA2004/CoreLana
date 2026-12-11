@@ -1,7 +1,7 @@
 <?php
 
 use App\Dominios\Comunicaciones\Correo\CorreoNotificacion;
-use App\Dominios\Comunicaciones\Escuchas\NotificarAlertaTerritorio;
+use App\Dominios\Comunicaciones\Escuchas\NotificarAlertaRuta;
 use App\Dominios\Comunicaciones\Escuchas\NotificarBienvenidaCliente;
 use App\Dominios\Comunicaciones\Escuchas\NotificarPagoAplicado;
 use App\Dominios\Comunicaciones\Modelos\EnvioNotificacion;
@@ -24,13 +24,30 @@ beforeEach(function () {
     $this->empresa = comEmpresa();
 });
 
-describe('territorio.alerta_fuera_de_ruta', function () {
+describe('rutas.alerta_fuera_de_ruta', function () {
+    it('entiende el contrato v1 de Rutas (destinatarios gestor/supervisores)', function () {
+        Queue::fake();
+        $gestor = comInterno($this->empresa);
+        $supervisor = comInterno($this->empresa);
+        $evento = comEvento($this->empresa, 'rutas.alerta_fuera_de_ruta', [
+            'version' => 1,
+            'alerta_uuid' => (string) Str::uuid7(),
+            'destinatarios' => ['gestor' => [$gestor->uuid], 'supervisores' => [$supervisor->uuid]],
+        ]);
+
+        app(NotificarAlertaRuta::class)->handle($evento);
+
+        $porUsuario = Notificacion::query()->get()->keyBy('usuario_id');
+        expect($porUsuario->keys()->sort()->values()->all())->toBe(collect([$gestor->id, $supervisor->id])->sort()->values()->all())
+            ->and($porUsuario[$supervisor->id]->prioridad->value)->toBe('alta');
+    });
+
     it('avisa al gestor y a sus responsables por push y bandeja con prioridad alta', function () {
         Queue::fake();
         $gestor = comInterno($this->empresa, atributos: ['name' => 'Pedro Ruiz']);
         $gerente = comInterno($this->empresa);
         $supervisor = comInterno($this->empresa);
-        $evento = comEvento($this->empresa, 'territorio.alerta_fuera_de_ruta', [
+        $evento = comEvento($this->empresa, 'rutas.alerta_fuera_de_ruta', [
             'alerta_uuid' => (string) Str::uuid7(),
             'gestor_usuario_uuid' => $gestor->uuid,
             'destinatarios_usuarios_uuids' => [$gerente->uuid, $supervisor->uuid, $gestor->uuid, (string) Str::uuid7()],
@@ -38,7 +55,7 @@ describe('territorio.alerta_fuera_de_ruta', function () {
             'ocurrida_en' => '2026-12-11T16:42:00+00:00',
         ]);
 
-        app(NotificarAlertaTerritorio::class)->handle($evento);
+        app(NotificarAlertaRuta::class)->handle($evento);
 
         $porUsuario = Notificacion::query()->get()->keyBy('usuario_id');
         expect($porUsuario)->toHaveCount(3)
@@ -47,7 +64,7 @@ describe('territorio.alerta_fuera_de_ruta', function () {
             ->and($porUsuario[$gerente->id]->titulo)->toBe('Gestor fuera de ruta')
             ->and($porUsuario[$gerente->id]->cuerpo)->toStartWith('Pedro Ruiz:')
             ->and($porUsuario[$supervisor->id]->prioridad->value)->toBe('alta')
-            ->and($porUsuario[$gerente->id]->datos['pantalla'])->toBe('alerta_territorio')
+            ->and($porUsuario[$gerente->id]->datos['pantalla'])->toBe('alerta_ruta')
             ->and($porUsuario->every(fn (Notificacion $n) => $n->visible_en_bandeja))->toBeTrue()
             ->and(EnvioNotificacion::query()->where('canal', 'push')->count())->toBe(3);
     });
@@ -55,10 +72,10 @@ describe('territorio.alerta_fuera_de_ruta', function () {
     it('procesa cada evento una sola vez aunque la cola lo entregue dos veces', function () {
         Queue::fake();
         $gestor = comInterno($this->empresa);
-        $evento = comEvento($this->empresa, 'territorio.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $gestor->uuid]);
+        $evento = comEvento($this->empresa, 'rutas.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $gestor->uuid]);
 
-        app(NotificarAlertaTerritorio::class)->handle($evento);
-        app(NotificarAlertaTerritorio::class)->handle($evento);
+        app(NotificarAlertaRuta::class)->handle($evento);
+        app(NotificarAlertaRuta::class)->handle($evento);
 
         expect(Notificacion::query()->count())->toBe(1)
             ->and(DB::table('eventos_procesados')->where('evento_uuid', $evento->uuid)->count())->toBe(1);
@@ -68,12 +85,12 @@ describe('territorio.alerta_fuera_de_ruta', function () {
         Queue::fake();
         $gestor = comInterno($this->empresa);
         $gerente = comInterno($this->empresa);
-        $evento = comEvento($this->empresa, 'territorio.alerta_cerrada', ['destinatarios' => [
+        $evento = comEvento($this->empresa, 'rutas.alerta_cerrada', ['destinatarios' => [
             ['usuario_uuid' => $gestor->uuid, 'rol' => 'gestor'],
             ['usuario_uuid' => $gerente->uuid, 'rol' => 'gerente_sucursal'],
         ]]);
 
-        app(NotificarAlertaTerritorio::class)->handle($evento);
+        app(NotificarAlertaRuta::class)->handle($evento);
 
         expect(Notificacion::query()->pluck('titulo')->unique()->values()->all())->toBe(['Alerta de ruta cerrada'])
             ->and(Notificacion::query()->count())->toBe(2);
@@ -83,20 +100,20 @@ describe('territorio.alerta_fuera_de_ruta', function () {
         Queue::fake();
         $ajeno = comInterno(comEmpresa());
         app(ContextoEmpresa::class)->establecer($this->empresa->id);
-        $evento = comEvento($this->empresa, 'territorio.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $ajeno->uuid]);
+        $evento = comEvento($this->empresa, 'rutas.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $ajeno->uuid]);
 
-        app(NotificarAlertaTerritorio::class)->handle($evento);
+        app(NotificarAlertaRuta::class)->handle($evento);
 
         expect(Notificacion::query()->count())->toBe(0);
     });
 
     it('se entrega por el relevo del outbox (job de Núcleo) con la empresa del evento', function () {
         $gestor = comInterno($this->empresa);
-        $evento = comEvento($this->empresa, 'territorio.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $gestor->uuid]);
+        $evento = comEvento($this->empresa, 'rutas.alerta_fuera_de_ruta', ['gestor_usuario_uuid' => $gestor->uuid]);
         app(ContextoEmpresa::class)->limpiar();
 
         // Núcleo despacha el evento por su tipo; los consumidores descubiertos reciben el EventoOutbox.
-        Event::listen('territorio.alerta_fuera_de_ruta', fn (EventoOutbox $e) => app(NotificarAlertaTerritorio::class)->handle($e));
+        Event::listen('rutas.alerta_fuera_de_ruta', fn (EventoOutbox $e) => app(NotificarAlertaRuta::class)->handle($e));
         (new PublicarEventoOutbox($evento))->handle(app(ContextoEmpresa::class));
 
         expect(enEmpresa($this->empresa, fn () => Notificacion::query()->where('usuario_id', $gestor->id)->count()))->toBe(1);
@@ -105,7 +122,7 @@ describe('territorio.alerta_fuera_de_ruta', function () {
     it('el listener está registrado por autodescubrimiento para EventoOutbox', function () {
         expect(Event::hasListeners(EventoOutbox::class))->toBeTrue();
         $listeners = collect(Event::getRawListeners()[EventoOutbox::class] ?? [])->map(fn ($l) => is_string($l) ? $l : '')->implode(',');
-        expect($listeners)->toContain(NotificarAlertaTerritorio::class)->toContain(NotificarPagoAplicado::class)->toContain(NotificarBienvenidaCliente::class);
+        expect($listeners)->toContain(NotificarAlertaRuta::class)->toContain(NotificarPagoAplicado::class)->toContain(NotificarBienvenidaCliente::class);
     });
 });
 

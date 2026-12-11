@@ -49,7 +49,7 @@ it('construye la solicitud HTTP v1 con aserción JWT RS256 válida y mensaje por
     app(ServicioNotificaciones::class)->notificar(
         DestinatarioNotificacion::usuario($usuario->id), 'alerta_fuera_de_ruta_gestor',
         ['alerta' => ['hora' => '10:42', 'descripcion' => 'Fuera de geocerca']],
-        [CanalNotificacion::Push], 'alerta:1', PrioridadNotificacion::Alta, ['pantalla' => 'alerta_territorio', 'alerta_uuid' => 'u-1'],
+        [CanalNotificacion::Push], 'alerta:1', PrioridadNotificacion::Alta, ['pantalla' => 'alerta_ruta', 'alerta_uuid' => 'u-1'],
     );
 
     $grabadas = Http::recorded();
@@ -80,7 +80,7 @@ it('construye la solicitud HTTP v1 con aserción JWT RS256 válida y mensaje por
         ->and($envio['message']['token'])->toBe(str_repeat('a', 30).'-token-android')
         ->and($envio['message']['notification']['title'])->toBe('Estás fuera de tu ruta')
         ->and($envio['message']['notification']['body'])->toContain('10:42')
-        ->and($envio['message']['data']['pantalla'])->toBe('alerta_territorio')
+        ->and($envio['message']['data']['pantalla'])->toBe('alerta_ruta')
         ->and($envio['message']['data']['categoria'])->toBe('alerta_operativa')
         ->and($envio['message']['android']['priority'])->toBe('high')
         ->and($envio['message']['apns']['headers']['apns-priority'])->toBe('10');
