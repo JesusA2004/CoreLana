@@ -1,0 +1,146 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+/**
+ * Dominio Riesgos — buró de crédito.
+ *
+ * - proveedores_buro: catálogo de PLATAFORMA (sin empresa_id) con los hosts permitidos por proveedor
+ *   (allowlist anti-SSRF: una empresa nunca puede apuntar las credenciales a una URL arbitraria).
+ * - configuraciones_buro_empresa: credenciales cifradas (cast encrypted:array) por empresa/proveedor/ambiente.
+ * - consultas_buro: inmutables. Resumen normalizado en columnas; la respuesta cruda del proveedor vive
+ *   CIFRADA en el almacenamiento (empresas/{uuid}/buro/...) con su SHA-256, nunca en JSON en claro.
+ */
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('proveedores_buro', function (Blueprint $table) {
+            $table->id();
+            $table->string('clave', 30)->unique()->comment('buro_de_credito | circulo_de_credito | simulador');
+            $table->string('nombre', 120);
+            $table->jsonb('hosts_permitidos')->comment('Hosts HTTPS permitidos por ambiente: {"sandbox": [...], "produccion": [...]}');
+            $table->boolean('requiere_credenciales')->default(true);
+            $table->boolean('activo')->default(true);
+            $table->timestampsTz();
+        });
+
+        $ahora = now();
+        DB::table('proveedores_buro')->insert([
+            [
+                'clave' => 'buro_de_credito',
+                'nombre' => 'Buró de Crédito (Trans Union de México)',
+                // TODO-verificar con el proveedor: hosts definitivos de su API Gateway por ambiente.
+                'hosts_permitidos' => json_encode(['sandbox' => ['apigateway.burodecredito.com.mx'], 'produccion' => ['apigateway.burodecredito.com.mx']]),
+                'requiere_credenciales' => true,
+                'activo' => true,
+                'created_at' => $ahora,
+                'updated_at' => $ahora,
+            ],
+            [
+                'clave' => 'circulo_de_credito',
+                'nombre' => 'Círculo de Crédito',
+                // TODO-verificar con el proveedor: hosts definitivos (API Hub) por ambiente.
+                'hosts_permitidos' => json_encode(['sandbox' => ['services.circulodecredito.com.mx'], 'produccion' => ['services.circulodecredito.com.mx']]),
+                'requiere_credenciales' => true,
+                'activo' => true,
+                'created_at' => $ahora,
+                'updated_at' => $ahora,
+            ],
+            [
+                'clave' => 'simulador',
+                'nombre' => 'Simulador sandbox (sin datos reales)',
+                'hosts_permitidos' => json_encode(['sandbox' => [], 'produccion' => []]),
+                'requiere_credenciales' => false,
+                'activo' => true,
+                'created_at' => $ahora,
+                'updated_at' => $ahora,
+            ],
+        ]);
+
+        Schema::create('configuraciones_buro_empresa', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->foreignId('proveedor_buro_id')->constrained('proveedores_buro')->restrictOnDelete();
+            $table->string('ambiente', 12)->comment('sandbox | produccion');
+            $table->text('credenciales_cifradas')->nullable()->comment('Cast encrypted:array (usuario, contrasena, api_key, referencias a certificados). Nunca se expone.');
+            $table->string('endpoint_base', 300)->nullable()->comment('https://<host permitido>/... validado contra proveedores_buro.hosts_permitidos');
+            $table->boolean('activo')->default(true);
+            $table->unsignedInteger('limite_consultas_dia')->default(100);
+            $table->decimal('costo_consulta', 24, 2)->default(0);
+            $table->unsignedSmallInteger('ventana_reutilizacion_dias')->default(30)->comment('Reutiliza una consulta válida de la misma persona dentro de N días');
+            $table->foreignId('creado_por')->nullable()->constrained('users')->nullOnDelete();
+            $table->foreignId('actualizado_por')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'proveedor_buro_id', 'ambiente']);
+            $table->index(['empresa_id', 'activo']);
+        });
+        DB::statement("ALTER TABLE configuraciones_buro_empresa ADD CONSTRAINT config_buro_ambiente_chk CHECK (ambiente IN ('sandbox','produccion'))");
+        DB::statement("ALTER TABLE configuraciones_buro_empresa ADD CONSTRAINT config_buro_endpoint_chk CHECK (endpoint_base IS NULL OR endpoint_base ~ '^https://')");
+        DB::statement('ALTER TABLE configuraciones_buro_empresa ADD CONSTRAINT config_buro_costo_chk CHECK (costo_consulta >= 0)');
+
+        Schema::create('consultas_buro', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->string('folio', 20)->comment('Folios serie consulta_buro');
+            $table->foreignId('persona_id')->constrained('personas')->restrictOnDelete();
+            $table->foreignId('solicitud_credito_id')->nullable()->constrained('solicitudes_credito')->restrictOnDelete();
+            $table->foreignId('proveedor_buro_id')->constrained('proveedores_buro')->restrictOnDelete();
+            $table->foreignId('configuracion_buro_empresa_id')->constrained('configuraciones_buro_empresa')->restrictOnDelete();
+            $table->string('ambiente', 12);
+            $table->string('tipo', 20)->comment('prospector | informe_completo | score');
+            $table->foreignId('consentimiento_id')->constrained('consentimientos')->restrictOnDelete()
+                ->comment('Consentimiento consulta_buro vigente y otorgado ANTES de la consulta (obligatorio)');
+            $table->foreignId('solicitada_por')->constrained('users')->restrictOnDelete();
+            $table->boolean('forzada')->default(false)->comment('Se omitió la ventana de reutilización (permiso riesgos.consulta.forzar)');
+            $table->string('estado', 12)->comment('exitosa | sin_hit | fallida');
+            $table->string('codigo_error', 40)->nullable();
+            $table->string('mensaje_error', 300)->nullable()->comment('Sin PII ni cuerpo del proveedor');
+            $table->string('folio_proveedor', 80)->nullable();
+            // Resumen normalizado (columnas; no JSON con datos del reporte).
+            $table->smallInteger('score')->nullable();
+            $table->unsignedSmallInteger('num_cuentas_abiertas')->nullable();
+            $table->decimal('saldo_total', 24, 2)->nullable();
+            $table->unsignedInteger('peor_atraso_dias')->nullable();
+            $table->string('mop_maximo', 2)->nullable()->comment('Manera de pago máxima (01..99)');
+            $table->unsignedSmallInteger('consultas_6m')->nullable();
+            $table->jsonb('alertas')->default('[]')->comment('Solo códigos de alerta normalizados (p. ej. consultas_excesivas)');
+            $table->boolean('hit_pld')->default(false);
+            // Respuesta cruda cifrada en almacenamiento de objetos.
+            $table->string('reporte_disco', 30)->nullable();
+            $table->string('reporte_ruta', 300)->nullable()->comment('empresas/{uuid}/buro/{yyyy}/{mm}/{consulta_uuid}.enc');
+            $table->char('reporte_sha256', 64)->nullable()->comment('SHA-256 del contenido en claro (verificación tras descifrar)');
+            $table->unsignedInteger('reporte_bytes')->nullable();
+            $table->string('reporte_tipo_contenido', 60)->nullable();
+            $table->decimal('costo', 24, 2)->default(0);
+            $table->unsignedInteger('duracion_ms')->nullable();
+            $table->timestampTz('solicitada_en');
+            $table->timestampTz('respondida_en')->nullable();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'folio']);
+            $table->index(['empresa_id', 'persona_id', 'estado', 'respondida_en']);
+            $table->index(['empresa_id', 'solicitada_en']);
+            $table->index(['empresa_id', 'solicitud_credito_id']);
+        });
+        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_tipo_chk CHECK (tipo IN ('prospector','informe_completo','score'))");
+        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_estado_chk CHECK (estado IN ('exitosa','sin_hit','fallida'))");
+        DB::statement("ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_error_chk CHECK ((estado = 'fallida') = (codigo_error IS NOT NULL))");
+        DB::statement('ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_reporte_chk CHECK ((reporte_ruta IS NULL) = (reporte_sha256 IS NULL))');
+        DB::statement('ALTER TABLE consultas_buro ADD CONSTRAINT consultas_buro_score_chk CHECK (score IS NULL OR score BETWEEN 0 AND 1000)');
+        DB::statement('CREATE TRIGGER consultas_buro_inmutable BEFORE UPDATE OR DELETE ON consultas_buro FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('consultas_buro');
+        Schema::dropIfExists('configuraciones_buro_empresa');
+        Schema::dropIfExists('proveedores_buro');
+    }
+};

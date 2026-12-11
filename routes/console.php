@@ -68,5 +68,15 @@ Schedule::command('corelana:outbox:publicar')->everyMinute()->withoutOverlapping
 Schedule::command('corelana:auditoria:particiones')->daily()->onOneServer();
 Schedule::command('corelana:idempotencia:purgar')->hourly()->withoutOverlapping()->onOneServer();
 
+// Rutas y campo: particiones mensuales de puntos_rastreo + retención (minimización de datos).
+Schedule::command('corelana:rutas:particiones --depurar')->daily()->onOneServer();
+
 // Personas: altas/cambios/bajas de colaboradores desde People.
 Schedule::command('corelana:people:sincronizar --todas')->hourly()->withoutOverlapping()->onOneServer();
+
+// Riesgos: alertas tempranas de cartera y garantías cruzadas.
+Schedule::command('corelana:riesgos:alertas --todas')->dailyAt('05:00')->withoutOverlapping()->onOneServer();
+
+// Comunicaciones: recordatorios programados (idempotentes por ocurrencia) y reintento de envíos diferidos.
+Schedule::command('corelana:recordatorios:ejecutar')->everyMinute()->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:notificaciones:despachar-pendientes')->everyTenMinutes()->withoutOverlapping()->onOneServer();

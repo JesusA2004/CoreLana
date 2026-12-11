@@ -136,3 +136,8 @@ eliminar, asignar), permiso.ver, asignacion (ver, crear, revocar), limite (ver, 
 (ver, crear, revocar), solicitud_autorizacion (ver, cancelar), sesion (ver, revocar), bitacora (ver, exportar).
 
 Aprobar una solicitud dual exige el **permiso de la operación**, no un permiso de Seguridad.
+
+## Pendientes (TODO) de catálogo
+
+- **Lectura de cartera por sucursal** para `gestor_volante` (cubre rutas de otros gestores de su sucursal): el permiso lo deben definir Cobranza/Créditos en su `Permisos.php` (p. ej. `cobranza.cartera_sucursal.ver`) y agregarlo al rol en `CatalogoRolesBase`. No se inventó desde Caja.
+- Autoservicio de Comunicaciones: todos los roles base reciben `comunicaciones.*.*_propio` (`CatalogoRolesBase::AUTOSERVICIO_COMUNICACIONES`), por encima de las exclusiones de cada rol.

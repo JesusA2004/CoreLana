@@ -56,7 +56,7 @@ it('roles base: patrones y exclusiones', function () {
         ->and(CatalogoRolesBase::resolver('inexistente', $permisos))->toBe([]);
 
     $base = ['superadministrador', 'administrador_empresa', 'director', 'gerente_regional', 'gerente_sucursal', 'supervisor',
-        'analista_credito', 'comite', 'ejecutivo', 'cajero', 'gestor', 'tesorero', 'contador', 'auditor', 'cliente'];
+        'analista_credito', 'comite', 'ejecutivo', 'cajero', 'coordinador_caja', 'gestor', 'gestor_volante', 'mesa_control', 'tesorero', 'contador', 'auditor', 'cliente'];
     // superadministrador es bandera de plataforma, no rol de empresa.
     expect(array_keys(CatalogoRolesBase::definiciones()))->toEqualCanonicalizing(array_values(array_diff($base, ['superadministrador'])));
 });

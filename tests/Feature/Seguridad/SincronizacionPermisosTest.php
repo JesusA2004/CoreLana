@@ -1,5 +1,6 @@
 <?php
 
+use App\Dominios\Comunicaciones\Permisos;
 use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Seguridad\Acciones\CrearRolesBaseEmpresa;
 use App\Dominios\Seguridad\Servicios\CatalogoRolesBase;
@@ -72,8 +73,68 @@ it('el auditor solo lee y exporta; el cajero no administra seguridad', function 
     $auditor = CatalogoRolesBase::resolver('auditor', $todos);
     $cajero = CatalogoRolesBase::resolver('cajero', $todos);
 
-    expect(collect($auditor)->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar')))->toBeTrue()
+    expect(collect($auditor)->reject(fn ($p) => fnmatch(CatalogoRolesBase::AUTOSERVICIO_COMUNICACIONES, $p))
+        ->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar')))->toBeTrue()
         ->and($auditor)->toContain('seguridad.bitacora.ver')
         ->and($cajero)->toContain('caja.sesion.abrir')
         ->and(collect($cajero)->filter(fn ($p) => str_starts_with($p, 'seguridad.'))->all())->toBe([]);
+});
+
+it('la coordinadora de caja recibe entregas y custodia bóvedas; el cajero no', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+
+    $coordinadora = CatalogoRolesBase::resolver('coordinador_caja', $todos);
+    $cajero = CatalogoRolesBase::resolver('cajero', $todos);
+
+    expect($coordinadora)->toContain('caja.entrega.recibir', 'caja.entrega.rechazar', 'caja.boveda.depositar', 'caja.resguardo.ver')
+        ->and($coordinadora)->not->toContain('caja.entrega.registrar')
+        ->and($cajero)->toContain('caja.entrega.registrar')
+        ->and($cajero)->not->toContain('caja.entrega.recibir')
+        ->and(collect($cajero)->filter(fn ($p) => str_starts_with($p, 'caja.boveda.'))->all())->toBe([]);
+
+    // Solo los roles que mueven efectivo tienen caja.efectivo.operar; los administrativos no.
+    foreach (['cajero', 'coordinador_caja', 'gestor', 'gestor_volante'] as $rol) {
+        expect(CatalogoRolesBase::resolver($rol, $todos))->toContain('caja.efectivo.operar');
+    }
+    foreach (['mesa_control', 'analista_credito', 'comite', 'contador', 'auditor', 'director', 'tesorero', 'ejecutivo'] as $rol) {
+        expect(CatalogoRolesBase::resolver($rol, $todos))->not->toContain('caja.efectivo.operar');
+    }
+    expect(collect(CatalogoRolesBase::resolver('mesa_control', $todos))->filter(fn ($p) => str_starts_with($p, 'caja.'))->all())->toBe([]);
+});
+
+it('todos los roles base (incluidos cliente y gestor) tienen el autoservicio de Comunicaciones', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $propios = array_values(array_filter(array_keys(Permisos::definiciones()), fn ($p) => str_ends_with($p, '_propio')));
+
+    expect($propios)->toContain('comunicaciones.dispositivo_push.registrar_propio', 'comunicaciones.notificacion.ver_propio', 'comunicaciones.preferencia.editar_propio');
+    foreach (array_keys(CatalogoRolesBase::definiciones()) as $rol) {
+        expect(CatalogoRolesBase::resolver($rol, $todos))->toContain(...$propios);
+    }
+    expect(CatalogoRolesBase::resolver('cliente', $todos))->toContain(...$propios)
+        ->and(CatalogoRolesBase::resolver('gestor', $todos))->toContain(...$propios);
+});
+
+it('asigna los permisos de Rutas por rol (campo, supervisión, rotaciones, auditoría)', function () {
+    sincronizarPermisos();
+    $todos = DB::table('permissions')->pluck('name')->all();
+    $rol = fn (string $r) => CatalogoRolesBase::resolver($r, $todos);
+
+    $campo = ['rutas.jornada.iniciar', 'rutas.jornada.cerrar', 'rutas.rastreo.registrar', 'rutas.visita.registrar', 'rutas.ruta.ver_propia', 'rutas.jornada.ver_propia'];
+    expect($rol('gestor'))->toContain(...$campo)->not->toContain('rutas.ubicacion.ver_equipo', 'rutas.cobertura.crear')
+        ->and($rol('gestor_volante'))->toContain(...$campo);
+
+    $supervision = ['rutas.ubicacion.ver_equipo', 'rutas.recorrido.ver', 'rutas.alerta.gestionar', 'rutas.cobertura.crear', 'rutas.cobertura.finalizar', 'rutas.ruta.ver'];
+    expect($rol('supervisor'))->toContain(...$supervision)->not->toContain('rutas.cobertura.autorizar', 'rutas.rotacion.crear')
+        ->and($rol('gerente_sucursal'))->toContain(...$supervision)->toContain('rutas.cobertura.autorizar', 'rutas.rotacion.crear', 'rutas.rotacion.validar')
+        ->and($rol('gerente_sucursal'))->not->toContain('rutas.rotacion.autorizar')
+        ->and($rol('gerente_regional'))->toContain('rutas.rotacion.autorizar', 'rutas.rotacion.ejecutar', 'rutas.cobertura.autorizar_entre_sucursales');
+
+    $rutas = array_values(array_filter($todos, fn ($p) => str_starts_with($p, 'rutas.')));
+    expect($rol('administrador_empresa'))->toContain(...$rutas);
+
+    $auditor = array_values(array_filter($rol('auditor'), fn ($p) => str_starts_with($p, 'rutas.')));
+    expect($auditor)->toContain('rutas.ruta.ver')
+        ->and(collect($auditor)->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar')))->toBeTrue();
 });

@@ -40,3 +40,22 @@ Cada dominio agrega aquí su sección.
 
 Para alertas de rastreo (dominio Cobranza): use `puntoDentro()` con la precisión reportada por el GPS; registre el
 punto, la precisión y la distancia (`distanciaMetros`) en la alerta.
+
+## Rutas y campo (dominio Rutas)
+
+El dominio **Rutas** (`app/Dominios/Rutas`, antes "Territorio") es dueño de `rutas`, del rastreo en jornada y de las
+alertas de geocerca/corredor. Las notas anteriores que dicen "Cobranza" para rutas y rastreo se refieren a él. Detalle
+completo en [docs/rutas.md](rutas.md).
+
+- **Área permitida de un punto**: el corredor de la ruta (`rutas.corredor` = `ST_Buffer(trayecto_planeado, radio_corredor_metros)`)
+  o, si no tiene, su geocerca (`rutas.geocerca_id`). Distancia = `GREATEST(ST_Distance(trayecto) − radio, 0)` o
+  `ServicioGeocercas::distanciaMetros()`.
+- **Fuera** si `distancia > tolerancia_metros + min(precision, 500)`. Si `precision > rutas.rastreo.precision_umbral_metros`
+  (100 m) el punto se guarda con `estado_geocerca = baja_precision` y **no** mueve la máquina de estados.
+- **Alerta sostenida**: se abre `fuera_de_ruta` solo tras N puntos consecutivos fuera (3) **o** M minutos fuera (5);
+  una alerta por excursión, se cierra sola al volver (evento `rutas.alerta_cerrada`).
+- **Inconsistencias**: velocidad imposible (haversine entre puntos consecutivos > 55.6 m/s ≈ 200 km/h), ubicación
+  simulada (bandera del sistema operativo) e inactividad (sin puntos > 30 min).
+- **Rastreo solo en jornada abierta y dentro del horario de operación** (nodo, si no sucursal; sin horario = no se rastrea).
+- `puntos_rastreo` particionada por mes (`corelana:rutas:particiones`, diario); BRIN en `capturado_en`, GiST en `ubicacion`,
+  único `(jornada_id, capturado_en, huella)` para deduplicar reenvíos offline. Retención por omisión 6 meses (`--depurar`).
