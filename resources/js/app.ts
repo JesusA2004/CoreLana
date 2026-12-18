@@ -1,18 +1,21 @@
-import { createInertiaApp } from '@inertiajs/vue3';
+import '@fontsource-variable/ibm-plex-sans';
+import '@fontsource/ibm-plex-mono/400.css';
+import '@fontsource/ibm-plex-mono/500.css';
+import { createInertiaApp, router } from '@inertiajs/vue3';
 import { initializeTheme } from '@/composables/useAppearance';
+import { inicializarMovimiento } from '@/composables/useMovimientoReducido';
 import AppLayout from '@/layouts/AppLayout.vue';
 import AuthLayout from '@/layouts/AuthLayout.vue';
 import SettingsLayout from '@/layouts/settings/Layout.vue';
+import { alErrorApi } from '@/lib/api';
 import { initializeFlashToast } from '@/lib/flashToast';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+const appName = import.meta.env.VITE_APP_NAME || 'CoreLana';
 
 void createInertiaApp({
-    title: (title) => (title ? `${title} - ${appName}` : appName),
+    title: (title) => (title ? `${title} · ${appName}` : appName),
     layout: (name) => {
         switch (true) {
-            case name === 'Welcome':
-                return null;
             case name.startsWith('auth/'):
                 return AuthLayout;
             case name.startsWith('settings/'):
@@ -31,12 +34,18 @@ void createInertiaApp({
         });
     },
     progress: {
-        color: '#4B5563',
+        color: '#5eead4',
+        delay: 250,
     },
 });
 
-// This will set light / dark mode on page load...
-initializeTheme();
+// Sesión vencida en una llamada a /api/v1 → volver al acceso.
+alErrorApi((estado) => {
+    if (estado === 401 || estado === 419) {
+        router.visit('/login');
+    }
+});
 
-// This will listen for flash toast data from the server...
+initializeTheme();
+inicializarMovimiento();
 initializeFlashToast();

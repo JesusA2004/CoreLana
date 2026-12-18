@@ -467,6 +467,9 @@ return new class extends Migration
                 BEFORE INSERT OR UPDATE OR DELETE ON partidas_contables
                 FOR EACH ROW EXECUTE FUNCTION contabilidad_proteger_partida();
         SQL);
+        // Solo inserción (docs/rendimiento.md): vacuum por inserción temprano mantiene el visibility map
+        // (index-only scans en balanzas y auxiliares).
+        DB::statement('ALTER TABLE partidas_contables SET (autovacuum_vacuum_insert_scale_factor = 0.05)');
     }
 
     public function down(): void

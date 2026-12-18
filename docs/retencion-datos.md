@@ -31,7 +31,7 @@ registros permanecen en línea o en el archivo de auditoría; esta retención no
 | envios_notificacion | envios_notificacion | enviados/fallidos/descartados > 60 días (pendientes nunca) |
 | eventos_outbox_publicados | eventos_outbox | publicados hace > 30 días (pendientes nunca) |
 | eventos_procesados | eventos_procesados | > 45 días (más que el outbox: ningún evento vivo pierde su marca) |
-| claves_idempotencia | claves_idempotencia | vencidas (`expira_en`); equivale a `corelana:idempotencia:purgar`, que puede retirarse |
+| claves_idempotencia | claves_idempotencia | vencidas (`expira_en < ahora`). Sustituye al comando `corelana:idempotencia:purgar`, **retirado**: borraba lo mismo sin registro ni límites por lote. Solo existen claves `completada` confirmadas (`en_proceso` vive dentro de la transacción de la operación y se revierte con ella), así que la política no puede borrar una operación en curso |
 | failed_jobs | failed_jobs | > 30 días |
 | job_batches | job_batches | terminados/cancelados > 30 días |
 | sessions | sessions | sin actividad en 2 días |

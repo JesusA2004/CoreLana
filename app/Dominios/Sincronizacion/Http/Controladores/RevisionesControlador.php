@@ -10,6 +10,7 @@ use App\Dominios\Sincronizacion\Modelos\OperacionOffline;
 use App\Dominios\Sincronizacion\Permisos;
 use App\Dominios\Sincronizacion\Servicios\ConfiguracionSincronizacion;
 use App\Dominios\Sincronizacion\Servicios\ServicioRevisiones;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Seguridad\AmbitoOperacion;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -58,10 +59,7 @@ final class RevisionesControlador extends ControladorSincronizacion
 
         $pagina = $consulta->cursorPaginate($this->porPagina($request));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (OperacionOffline $o) => $this->presentar($o, false))->all(),
-            'meta' => ['siguiente_cursor' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::conAliasCursor($pagina, collect($pagina->items())->map(fn (OperacionOffline $o) => $this->presentar($o, false))->all()));
     }
 
     public function show(Request $request, string $operacion): JsonResponse

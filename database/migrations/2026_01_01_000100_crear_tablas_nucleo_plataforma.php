@@ -173,6 +173,11 @@ return new class extends Migration
             $table->primary(['consumidor', 'evento_uuid']);
             $table->index('procesado_en');
         });
+        // Autovacuum/fillfactor (docs/rendimiento.md): tablas de UPDATE/DELETE intensivo. fillfactor < 100
+        // deja espacio por página para actualizaciones HOT (sin tocar índices); scale_factor bajo = vacuum temprano.
+        DB::statement('ALTER TABLE secuencias_folios SET (fillfactor = 70, autovacuum_vacuum_scale_factor = 0.0, autovacuum_vacuum_threshold = 1000)');
+        DB::statement('ALTER TABLE eventos_outbox SET (fillfactor = 90, autovacuum_vacuum_scale_factor = 0.02)');
+        DB::statement('ALTER TABLE claves_idempotencia SET (autovacuum_vacuum_scale_factor = 0.01, autovacuum_vacuum_threshold = 1000)');
     }
 
     public function down(): void

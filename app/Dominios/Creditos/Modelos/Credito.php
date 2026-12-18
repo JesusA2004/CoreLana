@@ -27,8 +27,10 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string $uuid
  * @property int $empresa_id
  * @property string $numero_contrato
- * @property int $solicitud_credito_id
- * @property int $condiciones_aprobadas_id
+ * @property string|null $numero_contrato_origen
+ * @property CarbonImmutable|null $fecha_corte_migracion
+ * @property int|null $solicitud_credito_id
+ * @property int|null $condiciones_aprobadas_id
  * @property int|null $contrato_id
  * @property int $cliente_id
  * @property int $persona_id
@@ -111,11 +113,18 @@ class Credito extends Model
             'fecha_desembolso_estimada' => 'date', 'fecha_primer_pago_estimada' => 'date',
             'fecha_desembolso' => 'date', 'fecha_primer_pago' => 'date', 'fecha_vencimiento' => 'date',
             'fecha_liquidacion' => 'date', 'fecha_traspaso_vencida' => 'date', 'castigado_en' => 'datetime',
+            'fecha_corte_migracion' => 'date',
             'etiquetas' => 'array',
             'adquisicion_bienes' => 'boolean',
             'pago_sostenido_requerido' => 'boolean', 'pago_sostenido_desde' => 'date', 'pago_sostenido_alcanzado_en' => 'date',
             'pago_sostenido_capital_base' => $dos, 'pagos_sostenidos_consecutivos' => 'integer',
         ];
+    }
+
+    /** Crédito creado por el dominio Migración con saldos de apertura (docs/creditos.md «Créditos migrados»). */
+    public function esMigrado(): bool
+    {
+        return $this->origen_credito === 'migracion';
     }
 
     public function ambito(): AmbitoOperacion

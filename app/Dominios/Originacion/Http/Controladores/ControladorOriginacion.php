@@ -5,6 +5,7 @@ namespace App\Dominios\Originacion\Http\Controladores;
 use App\Dominios\Originacion\Excepciones\ErrorOriginacion;
 use App\Dominios\Originacion\Modelos\SolicitudCredito;
 use App\Dominios\Originacion\Servicios\AmbitoSolicitud;
+use App\Dominios\Seguridad\Servicios\AutorizadorCoreLana;
 use App\Models\User;
 use App\Nucleo\Idempotencia\Idempotencia;
 use App\Nucleo\Idempotencia\ResultadoOperacion;
@@ -13,6 +14,7 @@ use App\Nucleo\Seguridad\Autorizador;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Brick\Math\BigDecimal;
 use Closure;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +42,54 @@ abstract class ControladorOriginacion
     protected function autorizarSolicitud(Request $request, string $permiso, SolicitudCredito $s, ?BigDecimal $monto = null): User
     {
         return $this->autorizar($request, $permiso, AmbitoSolicitud::de($s), $monto);
+    }
+
+    /**
+     * Autoriza una operación ligada a una sucursal (prospecto, comité, contrato): el ámbito es esa sucursal
+     * (o toda la empresa si la unidad no tiene sucursal), para que el personal de sucursal opere lo suyo.
+     */
+    protected function autorizarEnSucursal(Request $request, string $permiso, ?int $sucursalId, ?int $nodoId = null): User
+    {
+        return $this->autorizar($request, $permiso, AmbitoSolicitud::paraSucursal($sucursalId, $nodoId));
+    }
+
+    /**
+     * Autoriza consultas y listados: basta tener el permiso en ALGUNA unidad de la empresa; el listado se
+     * restringe después con filtrarPorAlcance() a las unidades donde lo tiene.
+     */
+    protected function autorizarConsulta(Request $request, string $permiso): User
+    {
+        $usuario = $this->usuario($request);
+        $this->autorizador->verificar($usuario, $permiso, null);
+
+        return $usuario;
+    }
+
+    /**
+     * Restringe un listado a las sucursales/nodos donde el usuario tiene el permiso (las filas sin sucursal
+     * son de empresa y solo las ve quien tiene el permiso en toda la empresa).
+     *
+     * @template TModelo of Model
+     *
+     * @param  Builder<TModelo>  $q
+     */
+    protected function filtrarPorAlcance(Builder $q, User $usuario, string $permiso, string $columnaSucursal, ?string $columnaNodo = null): void
+    {
+        if (! $this->autorizador instanceof AutorizadorCoreLana) {
+            return; // dobles de prueba
+        }
+        $a = $this->autorizador->alcance($usuario, $permiso);
+        if ($a->total) {
+            return;
+        }
+        $q->where(function ($w) use ($a, $columnaSucursal, $columnaNodo) {
+            $w->whereIn($columnaSucursal, $a->sucursales !== [] ? $a->sucursales : [0])
+                ->orWhereIn($columnaSucursal, fn ($s) => $s->select('id')->from('sucursales')->whereIn('zona_id', $a->zonas !== [] ? $a->zonas : [0]))
+                ->orWhereIn($columnaSucursal, fn ($s) => $s->select('id')->from('sucursales')->whereIn('region_id', $a->regiones !== [] ? $a->regiones : [0]));
+            if ($columnaNodo !== null) {
+                $w->orWhereIn($columnaNodo, $a->nodos !== [] ? $a->nodos : [0]);
+            }
+        });
     }
 
     protected function usuario(Request $request): User

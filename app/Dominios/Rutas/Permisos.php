@@ -66,6 +66,9 @@ final class Permisos implements CatalogoPermisos
 
     public const UBICACION_VER_EQUIPO = 'rutas.ubicacion.ver_equipo';
 
+    /** Publicar una versión nueva del aviso de privacidad del rastreo. */
+    public const AVISO_RASTREO_PUBLICAR = 'rutas.aviso_rastreo.publicar';
+
     public const RECORRIDO_VER = 'rutas.recorrido.ver';
 
     public const RECORRIDO_EXPORTAR = 'rutas.recorrido.exportar';
@@ -119,6 +122,7 @@ final class Permisos implements CatalogoPermisos
 
             self::RASTREO_REGISTRAR => ['descripcion' => 'Enviar puntos de rastreo de la jornada propia abierta'],
             self::UBICACION_VER_EQUIPO => ['descripcion' => 'Ver la última ubicación de las jornadas abiertas de su ámbito', 'sensible' => true],
+            self::AVISO_RASTREO_PUBLICAR => ['descripcion' => 'Publicar una versión nueva del aviso de privacidad del rastreo en jornada', 'sensible' => true],
             self::RECORRIDO_VER => ['descripcion' => 'Ver el recorrido de jornadas de su ámbito', 'sensible' => true],
             self::RECORRIDO_EXPORTAR => ['descripcion' => 'Exportar recorridos', 'sensible' => true],
 

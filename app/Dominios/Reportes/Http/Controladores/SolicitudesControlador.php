@@ -11,6 +11,7 @@ use App\Dominios\Reportes\Modelos\VistaReporte;
 use App\Dominios\Reportes\Permisos;
 use App\Dominios\Reportes\Servicios\ServicioSolicitudesReporte;
 use App\Models\User;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -51,10 +52,7 @@ final class SolicitudesControlador extends ControladorReportes
             ->when($request->query('tipo'), fn ($q, $t) => $q->where('tipo_reporte', $t))
             ->orderByDesc('id')->cursorPaginate(30);
 
-        return response()->json([
-            'data' => array_map(fn (SolicitudReporte $s) => $s->aArreglo(), $pagina->items()),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, array_map(fn (SolicitudReporte $s) => $s->aArreglo(), $pagina->items())));
     }
 
     public function show(Request $request, SolicitudReporte $solicitud, ServicioSolicitudesReporte $servicio): JsonResponse

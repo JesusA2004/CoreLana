@@ -15,7 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * Ciclo del grupo (un crédito grupal o un conjunto de créditos individuales simultáneos).
- * `credito_grupal_id` y `solicitud_credito_id` sin FK hasta que se integren Créditos/Originación.
+ * `credito_grupal_id` con FK compuesta por empresa a `creditos`; `solicitud_credito_id` sin FK (Originación).
  *
  * @property int $id
  * @property string $uuid

@@ -29,6 +29,17 @@ final class CatalogoMarcadores
         'alerta.gestor' => ['descripcion' => 'Nombre del gestor de la alerta', 'ejemplo' => 'Pedro Ruiz'],
         'alerta.descripcion' => ['descripcion' => 'Descripción de la alerta', 'ejemplo' => 'Fuera de la geocerca asignada'],
         'alerta.hora' => ['descripcion' => 'Hora local de la alerta', 'ejemplo' => '10:42'],
+        'ruta.clave' => ['descripcion' => 'Clave de la ruta asignada o cubierta', 'ejemplo' => 'ORI-R05'],
+        'ruta.rol' => ['descripcion' => 'Rol en la ruta (titular, suplente, volante)', 'ejemplo' => 'titular'],
+        'cobertura.desde' => ['descripcion' => 'Inicio de la cobertura (fecha y hora local)', 'ejemplo' => '12/12/2026 08:00'],
+        'cobertura.hasta' => ['descripcion' => 'Fin de la cobertura (o «sin fecha de fin»)', 'ejemplo' => '14/12/2026 19:00'],
+        'cartera.creditos' => ['descripcion' => 'Créditos traspasados a tu cartera', 'ejemplo' => '25'],
+        'cartera.folio' => ['descripcion' => 'Folio del traspaso de cartera', 'ejemplo' => 'TC-000045'],
+        'promesa.monto' => ['descripcion' => 'Monto de la promesa de pago', 'ejemplo' => '$500.00'],
+        'promesa.fecha' => ['descripcion' => 'Fecha compromiso de la promesa', 'ejemplo' => '18/12/2026'],
+        'revision.tipo' => ['descripcion' => 'Tipo de operación revisada', 'ejemplo' => 'pago'],
+        'caja.monto' => ['descripcion' => 'Monto de la entrega de efectivo', 'ejemplo' => '$12,500.00'],
+        'caja.minutos' => ['descripcion' => 'Minutos que lleva la entrega sin recibirse', 'ejemplo' => '30'],
     ];
 
     /**

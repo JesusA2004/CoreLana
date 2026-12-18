@@ -78,7 +78,7 @@ final class ConfiguracionComunicaciones
     {
         $cifrado = $this->configuracion->obtener($empresaId, self::CLAVE_FCM);
         if (! is_string($cifrado) || $cifrado === '') {
-            return null;
+            return self::cuentaServicioPlataforma();
         }
 
         try {
@@ -138,6 +138,38 @@ final class ConfiguracionComunicaciones
                 $this->configuracion->establecer($empresaId, "comunicaciones.limite.{$canal}_por_minuto", TipoConfiguracion::Entero, (int) $datos[$campo], $usuarioId);
             }
         }
+    }
+
+    /**
+     * Respaldo de plataforma (config/comunicaciones.php): solo con FCM_HABILITADO=true y un JSON de
+     * cuenta de servicio legible en FCM_CREDENCIALES_RUTA. FCM_PROJECT_ID, si se indica, manda sobre el
+     * del JSON. Sin eso el push queda deshabilitado (estado honesto: el envío se descarta, nunca se finge).
+     *
+     * @return array{project_id: string, client_email: string, private_key: string, token_uri: string}|null
+     */
+    public static function cuentaServicioPlataforma(): ?array
+    {
+        $ruta = config('comunicaciones.fcm.credenciales_ruta');
+        if (! (bool) config('comunicaciones.fcm.habilitado', false) || ! is_string($ruta) || $ruta === '' || ! is_file($ruta)) {
+            return null;
+        }
+
+        $contenido = @file_get_contents($ruta);
+        try {
+            $json = is_string($contenido) ? json_decode($contenido, true, 16, JSON_THROW_ON_ERROR) : null;
+        } catch (\JsonException) {
+            return null;
+        }
+        if (! is_array($json)) {
+            return null;
+        }
+
+        $proyecto = config('comunicaciones.fcm.project_id');
+        if (is_string($proyecto) && $proyecto !== '') {
+            $json['project_id'] = $proyecto;
+        }
+
+        return self::normalizarCuenta($json);
     }
 
     /**

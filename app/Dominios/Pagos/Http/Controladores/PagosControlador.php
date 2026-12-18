@@ -14,6 +14,7 @@ use App\Dominios\Pagos\Modelos\Pago;
 use App\Dominios\Pagos\Permisos;
 use App\Dominios\Pagos\Servicios\ConstructorComprobante;
 use App\Dominios\Pagos\Servicios\ServicioPagos;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Dinero\Decimal;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -51,10 +52,7 @@ final class PagosControlador extends ControladorPagos
         }
         $pagina = $q->cursorPaginate((int) ($f['por_pagina'] ?? 50));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (Pago $p) => PresentadorPago::pago($p))->all(),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, collect($pagina->items())->map(fn (Pago $p) => PresentadorPago::pago($p))->all()));
     }
 
     public function show(Request $request, string $pago): JsonResponse

@@ -17,6 +17,7 @@ use App\Dominios\Caja\Modelos\EntregaEfectivo;
 use App\Dominios\Caja\Modelos\MovimientoCaja;
 use App\Dominios\Caja\Modelos\SesionCaja;
 use App\Dominios\Caja\Modelos\TransferenciaCaja;
+use App\Dominios\Caja\Servicios\ServicioCaja;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
@@ -30,11 +31,16 @@ final class PresentadorCaja
     /** @var array<int, string|null> */
     private static array $uuidsUsuario = [];
 
+    /** @var array<int, string|null> */
+    private static array $nombresUsuario = [];
+
     /**
      * @return array<string, mixed>
      */
     public static function caja(Caja $caja): array
     {
+        $porAplicar = app(ServicioCaja::class)->efectivoPorAplicar($caja);
+
         return [
             'uuid' => $caja->uuid,
             'codigo' => $caja->codigo,
@@ -62,6 +68,10 @@ final class PresentadorCaja
             'encargado_uuid' => self::usuario(AsignacionCaja::query()->where('caja_id', $caja->id)->where('rol', 'encargado')->whereNull('vigente_hasta')->value('usuario_id')),
             'dispositivos_autorizados' => DB::table('dispositivos_caja')->join('dispositivos', 'dispositivos.id', '=', 'dispositivos_caja.dispositivo_id')
                 ->where('dispositivos_caja.caja_id', $caja->id)->pluck('dispositivos.uuid')->all(),
+            // ADR 0006: efectivo cobrado en sesiones de continuidad aún sin entregar/cerrar.
+            'efectivo_por_aplicar' => (string) $porAplicar['monto'],
+            'sesiones_continuidad_uuids' => $porAplicar['sesiones'],
+            'tiene_efectivo_por_aplicar' => $porAplicar['sesiones'] !== [],
         ];
     }
 
@@ -89,6 +99,8 @@ final class PresentadorCaja
             'efectivo_contado_cierre' => self::monto($sesion->efectivo_contado_cierre),
             'diferencia_cierre' => self::monto($sesion->diferencia_cierre),
             'numero_ciclo' => $sesion->numero_ciclo,
+            'es_continuidad' => $sesion->es_continuidad,
+            'sesion_origen_uuid' => $sesion->sesion_origen_id !== null ? SesionCaja::query()->whereKey($sesion->sesion_origen_id)->value('uuid') : null,
             'efectivo_retenido' => self::monto($sesion->efectivo_retenido),
             'efectivo_entregado' => self::monto($sesion->efectivo_entregado),
             'efectivo_final_cierre' => self::monto($sesion->efectivo_final_cierre),
@@ -139,8 +151,11 @@ final class PresentadorCaja
             'estado' => $e->estado->value,
             'caja_uuid' => Caja::query()->whereKey($e->caja_id)->value('uuid'),
             'sesion_uuid' => SesionCaja::query()->whereKey($e->sesion_id)->value('uuid'),
+            'caja_codigo' => Caja::query()->whereKey($e->caja_id)->value('codigo'),
             'entregado_por_uuid' => self::usuario($e->entregado_por),
+            'entregado_por_nombre' => self::nombreUsuario($e->entregado_por),
             'recibido_por_uuid' => self::usuario($e->recibido_por),
+            'recibido_por_nombre' => self::nombreUsuario($e->recibido_por),
             'monto' => (string) $e->monto,
             'monto_recibido' => self::monto($e->monto_recibido),
             'diferencia_recepcion' => self::monto($e->diferencia_recepcion),
@@ -289,6 +304,16 @@ final class PresentadorCaja
     private static function monto(?BigDecimal $valor): ?string
     {
         return $valor !== null ? (string) $valor : null;
+    }
+
+    /** Nombre para mostrar del usuario (nunca correo ni id interno). */
+    private static function nombreUsuario(?int $id): ?string
+    {
+        if ($id === null) {
+            return null;
+        }
+
+        return self::$nombresUsuario[$id] ??= User::query()->whereKey($id)->value('name');
     }
 
     private static function usuario(?int $id): ?string

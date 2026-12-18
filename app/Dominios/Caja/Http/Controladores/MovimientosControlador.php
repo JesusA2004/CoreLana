@@ -35,6 +35,9 @@ final class MovimientosControlador extends ControladorCaja
             'medio' => ['sometimes', Rule::enum(MedioCaja::class)],
             'concepto' => ['required', 'string', 'min:3', 'max:300'],
             'cuenta_contrapartida' => ['required', 'string', 'max:40'],
+            // Auxiliar cuando la contrapartida es Bancos (1.1.02): la cuenta bancaria de origen del efectivo.
+            'cuenta_bancaria_uuid' => ['nullable', 'uuid'],
+            'referencia' => ['nullable', 'string', 'max:100'],
             'fecha_valor' => ['nullable', 'date_format:Y-m-d'],
         ]);
         $usuario = $this->autorizar($request, Permisos::INGRESO_REGISTRAR, $modelo->caja, BigDecimal::of($datos['monto']));
@@ -49,6 +52,10 @@ final class MovimientosControlador extends ControladorCaja
                 fechaValor: $datos['fecha_valor'] ?? null,
                 concepto: $datos['concepto'],
                 cuentaContrapartida: $datos['cuenta_contrapartida'],
+                metadatos: array_filter([
+                    'cuenta_bancaria_uuid' => $datos['cuenta_bancaria_uuid'] ?? null,
+                    'referencia' => $datos['referencia'] ?? null,
+                ]),
             ))));
 
             return [PresentadorCaja::movimiento($movimiento), $movimiento];

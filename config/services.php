@@ -39,6 +39,8 @@ return [
         'timeout' => (int) env('PEOPLE_API_TIMEOUT', 15),
         'reintentos' => (int) env('PEOPLE_API_REINTENTOS', 3),
         'por_pagina' => (int) env('PEOPLE_API_POR_PAGINA', 200),
+        // Tope de espera (s) al respetar Retry-After de un 429 de People.
+        'espera_maxima_429' => (int) env('PEOPLE_API_ESPERA_MAXIMA_429', 60),
         'webhook_secreto' => env('PEOPLE_WEBHOOK_SECRETO'),
         'webhook_tolerancia_segundos' => (int) env('PEOPLE_WEBHOOK_TOLERANCIA', 300),
     ],

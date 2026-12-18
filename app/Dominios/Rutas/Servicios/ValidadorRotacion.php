@@ -53,7 +53,7 @@ final class ValidadorRotacion
             $ruta = $rutas->get($m->ruta_id);
 
             if (! $ruta instanceof Ruta || $ruta->estado !== EstadoRuta::Activa) {
-                $errores[] = ['codigo' => 'ruta_inactiva', 'ruta_id' => $m->ruta_id];
+                $errores[] = ['codigo' => 'ruta_inactiva', 'ruta_uuid' => $ruta instanceof Ruta ? $ruta->uuid : null];
 
                 continue;
             }

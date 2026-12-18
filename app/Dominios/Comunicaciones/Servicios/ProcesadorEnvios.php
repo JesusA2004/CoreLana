@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dominios\Comunicaciones\Servicios;
 
+use App\Dominios\Comunicaciones\Enums\CanalNotificacion;
 use App\Dominios\Comunicaciones\Enums\EstadoEnvio;
 use App\Dominios\Comunicaciones\Modelos\EnvioNotificacion;
 use Carbon\CarbonImmutable;
@@ -67,8 +68,14 @@ final class ProcesadorEnvios
         $notificacion = $envio->notificacion()->firstOrFail();
         $resultado = $this->canales->para($envio->canal)->entregar($envio, $notificacion);
 
-        $cambios = ['bloqueado_hasta' => null, 'destino_enmascarado' => $resultado->destinoEnmascarado ?? $envio->destino_enmascarado];
+        $cambios = [
+            'bloqueado_hasta' => null,
+            'destino_enmascarado' => $resultado->destinoEnmascarado ?? $envio->destino_enmascarado,
+            'codigo_error' => $resultado->tipo === 'enviado' ? null : $resultado->codigo,
+            'ultimo_intento_en' => CarbonImmutable::now(),
+        ];
         $reintentarEn = null;
+        [$maximo, $esperas] = self::politicaReintento($envio->canal);
 
         switch ($resultado->tipo) {
             case 'enviado':
@@ -78,11 +85,11 @@ final class ProcesadorEnvios
                 $cambios += ['estado' => EstadoEnvio::Descartado, 'motivo_descarte' => $resultado->motivo?->value, 'error' => $resultado->error !== null ? mb_substr($resultado->error, 0, 1000) : null];
                 break;
             case 'reintentable':
-                if ($envio->intentos >= self::MAX_INTENTOS) {
+                if ($envio->intentos >= $maximo) {
                     $cambios += ['estado' => EstadoEnvio::Fallido, 'error' => mb_substr((string) $resultado->error, 0, 1000)];
                 } else {
                     $cambios += ['error' => mb_substr((string) $resultado->error, 0, 1000)];
-                    $reintentarEn = self::ESPERAS[min($envio->intentos, count(self::ESPERAS)) - 1];
+                    $reintentarEn = $esperas[min($envio->intentos, count($esperas)) - 1];
                 }
                 break;
             default:
@@ -92,6 +99,23 @@ final class ProcesadorEnvios
         $envio->forceFill($cambios)->save();
 
         return $reintentarEn;
+    }
+
+    /**
+     * Push: comunicaciones.push.max_intentos (3) con espera exponencial (15 s, 60 s, 240 s); un aviso
+     * operativo viejo ya no sirve. Los demás canales: MAX_INTENTOS con ESPERAS.
+     *
+     * @return array{0: int, 1: non-empty-list<int>}
+     */
+    public static function politicaReintento(CanalNotificacion $canal): array
+    {
+        if ($canal === CanalNotificacion::Push) {
+            $esperas = array_values(array_map('intval', (array) config('comunicaciones.push.esperas_segundos', [15, 60, 240])));
+
+            return [max(1, (int) config('comunicaciones.push.max_intentos', 3)), $esperas === [] ? [15] : $esperas];
+        }
+
+        return [self::MAX_INTENTOS, self::ESPERAS];
     }
 
     /** El job agotó su tiempo: lo pendiente queda como fallido. */

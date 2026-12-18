@@ -12,6 +12,7 @@ use App\Dominios\Riesgos\Modelos\ConsultaBuro;
 use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\AlmacenReporteBuro;
 use App\Dominios\Riesgos\Servicios\ServicioConsultasBuro;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Idempotencia\ResultadoOperacion;
 use Illuminate\Http\JsonResponse;
@@ -43,10 +44,7 @@ final class ConsultasBuroControlador extends ControladorRiesgos
             ->orderByDesc('id')
             ->cursorPaginate($this->porPagina($request));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (ConsultaBuro $c) => Presentador::consulta($c))->all(),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode(), 'anterior' => $pagina->previousCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, collect($pagina->items())->map(fn (ConsultaBuro $c) => Presentador::consulta($c))->all()));
     }
 
     public function show(Request $request, string $consulta): JsonResponse

@@ -48,23 +48,23 @@ it('captura por API con los campos de paridad Lendus y los expone (uuid, decimal
     ]), claveIdem());
 
     $r->assertCreated()
-        ->assertJsonPath('estado', 'captura')
-        ->assertJsonPath('monto_solicitado', '10000.00')
-        ->assertJsonPath('promotor', $promotor->uuid)
-        ->assertJsonPath('coordinador', $coordinador->uuid)
-        ->assertJsonPath('capturado_por', $c['usuario']->uuid)
-        ->assertJsonPath('origen_credito', 'refinanciamiento')
-        ->assertJsonPath('fuente_fondeo_uuid', $fuente->uuid)
-        ->assertJsonPath('grupo_uuid', $grupo->uuid)
-        ->assertJsonPath('ruta_uuid', $ruta->uuid)
-        ->assertJsonPath('subestatus', 'espera-docs')
-        ->assertJsonPath('etiquetas', ['feria-2026', 'vip'])
-        ->assertJsonPath('producto.uuid', $this->producto->uuid)
-        ->assertJsonPath('version_producto.uuid', $this->version->uuid);
-    expect($r->json())->not->toHaveKey('id');
+        ->assertJsonPath('data.estado', 'captura')
+        ->assertJsonPath('data.monto_solicitado', '10000.00')
+        ->assertJsonPath('data.promotor', $promotor->uuid)
+        ->assertJsonPath('data.coordinador', $coordinador->uuid)
+        ->assertJsonPath('data.capturado_por', $c['usuario']->uuid)
+        ->assertJsonPath('data.origen_credito', 'refinanciamiento')
+        ->assertJsonPath('data.fuente_fondeo_uuid', $fuente->uuid)
+        ->assertJsonPath('data.grupo_uuid', $grupo->uuid)
+        ->assertJsonPath('data.ruta_uuid', $ruta->uuid)
+        ->assertJsonPath('data.subestatus', 'espera-docs')
+        ->assertJsonPath('data.etiquetas', ['feria-2026', 'vip'])
+        ->assertJsonPath('data.producto.uuid', $this->producto->uuid)
+        ->assertJsonPath('data.version_producto.uuid', $this->version->uuid);
+    expect($r->json('data'))->not->toHaveKey('id');
 
     // Etiquetas y subestatus después de la captura.
-    $uuid = $r->json('uuid');
+    $uuid = $r->json('data.uuid');
     $this->postJson("/api/v1/originacion/solicitudes/{$uuid}/etiquetas", ['agregar' => ['urgente'], 'quitar' => ['vip']])
         ->assertOk()->assertJsonPath('data.etiquetas', ['feria-2026', 'urgente']);
     $this->postJson("/api/v1/originacion/solicitudes/{$uuid}/subestatus", ['subestatus' => 'validando'])
@@ -99,8 +99,8 @@ it('la misma Idempotency-Key devuelve el mismo resultado; con otro contenido res
 
     $primera = $this->postJson('/api/v1/originacion/solicitudes', $payload, $clave)->assertCreated();
     $segunda = $this->postJson('/api/v1/originacion/solicitudes', $payload, $clave)->assertOk()->assertHeader('Idempotent-Replayed', 'true');
-    expect($segunda->json('uuid'))->toBe($primera->json('uuid'))
-        ->and($segunda->json('folio'))->toBe($primera->json('folio'))
+    expect($segunda->json('data.uuid'))->toBe($primera->json('data.uuid'))->not->toBeNull()
+        ->and($segunda->json('data.folio'))->toBe($primera->json('data.folio'))
         ->and(SolicitudCredito::query()->count())->toBe(1);
 
     $this->postJson('/api/v1/originacion/solicitudes', ['monto' => '9000.00'] + $payload, $clave)->assertStatus(409);

@@ -31,9 +31,11 @@ return new class extends Migration
             $table->id();
             $table->uuid('uuid')->unique();
             $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
-            $table->string('numero_contrato', 20)->comment('Número de contrato de Originación (<PREFIJO><AA><LETRA><consecutivo>), filtro en pantallas y exportaciones');
-            $table->unsignedBigInteger('solicitud_credito_id');
-            $table->unsignedBigInteger('condiciones_aprobadas_id');
+            $table->string('numero_contrato', 20)->comment('Número de contrato de Originación (<PREFIJO><AA><LETRA><consecutivo>), filtro en pantallas y exportaciones; en créditos migrados, el de Lendus tal cual');
+            $table->string('numero_contrato_origen', 40)->nullable()->comment('Créditos migrados: número de contrato en el sistema de origen (Lendus), sin cambios');
+            $table->date('fecha_corte_migracion')->nullable()->comment('Créditos migrados: fecha de corte de los saldos de apertura (docs/creditos.md «Créditos migrados»)');
+            $table->unsignedBigInteger('solicitud_credito_id')->nullable()->comment('NULL solo en créditos migrados (origen_credito = migracion)');
+            $table->unsignedBigInteger('condiciones_aprobadas_id')->nullable()->comment('NULL solo en créditos migrados');
             $table->unsignedBigInteger('contrato_id')->nullable();
             $table->foreignId('cliente_id')->constrained('clientes')->restrictOnDelete();
             $table->foreignId('persona_id')->constrained('personas')->restrictOnDelete()->comment('Titular');
@@ -89,11 +91,11 @@ return new class extends Migration
             $table->foreignId('creado_por')->nullable()->constrained('users')->nullOnDelete();
             $table->timestampsTz();
 
-            $table->unique(['empresa_id', 'numero_contrato']);
             $table->unique(['empresa_id', 'solicitud_credito_id']);
             $table->unique(['empresa_id', 'id']);
             $table->index(['empresa_id', 'estado']);
             $table->index(['empresa_id', 'sucursal_id', 'estado']);
+            $table->index(['empresa_id', 'fecha_desembolso']); // colocación del periodo (tablero)
             $table->index(['empresa_id', 'cliente_id']);
             $table->index(['empresa_id', 'promotor_usuario_id']);
             $table->index(['empresa_id', 'ruta_id']);
@@ -111,9 +113,18 @@ return new class extends Migration
 
         $estados = "'".implode("','", self::ESTADOS)."'";
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_estado_chk CHECK (estado IN ({$estados}))");
-        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_origen_chk CHECK (origen_credito IN ('nuevo','renovacion','reestructura','refinanciamiento','unificacion') AND tipo_cliente IN ('nuevo','renovacion'))");
+        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_origen_chk CHECK (origen_credito IN ('nuevo','renovacion','reestructura','refinanciamiento','unificacion','migracion') AND tipo_cliente IN ('nuevo','renovacion'))");
+        // Créditos migrados (dominio Migración): sin solicitud/condiciones de Originación, con fecha de corte.
+        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_migracion_chk CHECK (
+            ((origen_credito = 'migracion') = (fecha_corte_migracion IS NOT NULL))
+            AND (origen_credito = 'migracion' OR (solicitud_credito_id IS NOT NULL AND condiciones_aprobadas_id IS NOT NULL)))");
+        // Número de contrato único por empresa. Un crédito migrado revertido (cancelado) libera su número
+        // para volver a importarlo corregido.
+        DB::statement("CREATE UNIQUE INDEX creditos_empresa_id_numero_contrato_unique ON creditos (empresa_id, numero_contrato) WHERE NOT (origen_credito = 'migracion' AND estado = 'cancelado')");
+        DB::statement('CREATE INDEX creditos_numero_origen_idx ON creditos (empresa_id, numero_contrato_origen) WHERE numero_contrato_origen IS NOT NULL');
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_frecuencia_chk CHECK (frecuencia IN ('diaria','semanal','catorcenal','quincenal','mensual','bimestral','trimestral','semestral','anual'))");
-        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_numero_chk CHECK (numero_contrato ~ '^[A-Z]{3}[0-9]{2}[A-Z][0-9]{4,}$')");
+        // Los créditos migrados conservan el número de Lendus aunque no siga el formato CoreLana.
+        DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_numero_chk CHECK (numero_contrato ~ '^[A-Z]{3}[0-9]{2}[A-Z][0-9]{4,}$' OR (origen_credito = 'migracion' AND numero_contrato ~ '^[A-Za-z0-9][A-Za-z0-9/_.-]{0,19}$'))");
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_montos_chk CHECK (monto > 0 AND principal >= monto AND desembolso_neto > 0 AND desembolso_neto <= monto AND plazo > 0 AND periodos_gracia < plazo AND tasa_anual >= 0 AND tasa_moratoria_anual >= 0 AND moneda ~ '^[A-Z]{3}$' AND ciclo >= 1)");
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_codigos_chk CHECK (subestatus IS NULL OR subestatus ~ '^[a-z0-9][a-z0-9_-]{0,39}$')");
         DB::statement("ALTER TABLE creditos ADD CONSTRAINT creditos_etiquetas_chk CHECK (jsonb_typeof(etiquetas) = 'array')");
@@ -128,6 +139,8 @@ return new class extends Migration
             AND (estado <> 'castigado' OR castigado_en IS NOT NULL)
             AND (fecha_primer_pago IS NULL OR fecha_desembolso IS NULL OR fecha_primer_pago > fecha_desembolso))");
         DB::statement('CREATE INDEX creditos_numero_trgm ON creditos USING gin (numero_contrato gin_trgm_ops)');
+        // Búsqueda global por prefijo de contrato (LIKE 'ORI26S%') con B-tree independiente de la intercalación.
+        DB::statement('CREATE INDEX creditos_numero_prefijo_idx ON creditos (empresa_id, numero_contrato text_pattern_ops)');
         DB::statement('CREATE INDEX creditos_etiquetas_gin ON creditos USING gin (etiquetas)');
 
         DB::unprepared(<<<'SQL'

@@ -108,14 +108,16 @@ if (! class_exists('AutorizadorPruebaOriginacion')) {
 /**
  * Contexto de prueba: empresa, sucursal, capturista autenticado, dobles registrados.
  *
+ * Con $empresa se reutiliza una empresa ya creada (p. ej. la de otro escenario de prueba).
+ *
  * @param  list<string>  $denegados
  * @return array{empresa: Empresa, sucursal: Sucursal, usuario: User, autorizador: AutorizadorPruebaOriginacion, pdf: GeneradorPdfFalso, exposicion: ExposicionPrueba}
  */
-function prepararOriginacion(TestCase $prueba, array $denegados = []): array
+function prepararOriginacion(TestCase $prueba, array $denegados = [], ?Empresa $empresa = null): array
 {
     // Fecha fija: la captura del caso verificado a mano (desembolso 2026-01-15) es anterior.
     Carbon::setTestNow('2026-01-10 16:00:00');
-    $empresa = Empresa::factory()->create();
+    $empresa ??= Empresa::factory()->create();
     app(ContextoEmpresa::class)->establecer($empresa->id);
     $sucursal = Sucursal::factory()->create(['prefijo_contrato' => 'ORI']);
     $usuario = usuarioOriginacion($empresa);

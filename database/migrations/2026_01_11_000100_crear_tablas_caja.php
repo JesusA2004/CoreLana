@@ -162,6 +162,8 @@ return new class extends Migration
         DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_caja ON sesiones_caja (caja_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega') AND NOT es_continuidad");
         DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_viva_por_usuario ON sesiones_caja (empresa_id, usuario_id) WHERE estado IN ('abierta','en_corte','pendiente_entrega') AND exclusiva_usuario AND NOT es_continuidad");
         DB::statement("CREATE UNIQUE INDEX sesiones_caja_una_continuidad_por_caja ON sesiones_caja (caja_id) WHERE estado = 'abierta' AND es_continuidad");
+        // Tablero: conteo de sesiones vivas por empresa (abiertas, en corte, pendientes de entrega).
+        DB::statement("CREATE INDEX sesiones_caja_vivas_idx ON sesiones_caja (empresa_id, estado) WHERE estado IN ('abierta','en_corte','pendiente_entrega')");
         DB::statement('ALTER TABLE cajas ADD CONSTRAINT cajas_sesion_vigente_fk FOREIGN KEY (empresa_id, sesion_vigente_id) REFERENCES sesiones_caja (empresa_id, id) ON DELETE RESTRICT');
 
         // Ciclo estricto de la caja: apertura → cierre → apertura… (la fila de la caja se bloquea en el servicio).
@@ -370,6 +372,8 @@ return new class extends Migration
         });
         DB::statement('CREATE INDEX movimientos_caja_registrado_brin ON movimientos_caja USING BRIN (registrado_en)');
         DB::statement("CREATE UNIQUE INDEX movimientos_caja_origen_unico ON movimientos_caja (empresa_id, origen_tipo, origen_uuid, tipo) WHERE origen_uuid IS NOT NULL AND tipo <> 'reverso'");
+        // Conciliación bancaria de depósitos de caja/bóveda (FuenteDepositosCajaConciliables).
+        DB::statement("CREATE INDEX movimientos_caja_depositos_idx ON movimientos_caja (empresa_id, (metadatos->>'cuenta_bancaria_uuid'), fecha_valor) WHERE tipo = 'deposito_bancario'");
         DB::statement('ALTER TABLE movimientos_caja ADD CONSTRAINT movimientos_caja_monto_chk CHECK (monto > 0)');
         DB::statement("ALTER TABLE movimientos_caja ADD CONSTRAINT movimientos_caja_medio_chk CHECK (medio IN ('efectivo','tarjeta','transferencia','cheque','deposito','vale','otro'))");
         DB::statement(<<<'SQL'
@@ -681,6 +685,11 @@ return new class extends Migration
         }
         // movimientos_caja: inmutable salvo la asignación única de corte_id (NULL → valor) al cerrar un corte (ADR 0005).
         DB::statement('CREATE TRIGGER movimientos_caja_inmutable BEFORE UPDATE OR DELETE ON movimientos_caja FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion_salvo_corte()');
+        // Autovacuum/fillfactor (docs/rendimiento.md): sesiones_caja y cajas (sesion_vigente_id) se actualizan
+        // en cada operación del ciclo; movimientos_caja es solo inserción (visibility map al día).
+        DB::statement('ALTER TABLE sesiones_caja SET (fillfactor = 85, autovacuum_vacuum_scale_factor = 0.05)');
+        DB::statement('ALTER TABLE cajas SET (fillfactor = 90)');
+        DB::statement('ALTER TABLE movimientos_caja SET (autovacuum_vacuum_insert_scale_factor = 0.05)');
     }
 
     public function down(): void

@@ -24,6 +24,8 @@ return new class extends Migration
             $table->char('token_hash', 64)->comment('HMAC-SHA256 del token para unicidad y búsqueda');
             $table->string('plataforma', 10);
             $table->string('app', 15)->comment('gestor | cliente | ejecutivo | supervisor');
+            $table->string('identificador_dispositivo', 120)->nullable()->comment('Id de instalación que envía la app (rotación de token por equipo)');
+            $table->string('version_app', 30)->nullable();
             $table->boolean('activo')->default(true);
             $table->timestampTz('ultima_actualizacion');
             $table->timestampTz('desactivado_en')->nullable();
@@ -32,9 +34,10 @@ return new class extends Migration
 
             $table->unique(['empresa_id', 'token_hash']);
             $table->index(['empresa_id', 'usuario_id', 'activo']);
+            $table->index(['empresa_id', 'usuario_id', 'identificador_dispositivo']);
             $table->foreign(['empresa_id', 'dispositivo_id'])->references(['empresa_id', 'id'])->on('dispositivos')->restrictOnDelete();
         });
-        DB::statement("ALTER TABLE dispositivos_push ADD CONSTRAINT dispositivos_push_plataforma_chk CHECK (plataforma IN ('android','ios'))");
+        DB::statement("ALTER TABLE dispositivos_push ADD CONSTRAINT dispositivos_push_plataforma_chk CHECK (plataforma IN ('android','ios','web'))");
         DB::statement("ALTER TABLE dispositivos_push ADD CONSTRAINT dispositivos_push_app_chk CHECK (app IN ('gestor','cliente','ejecutivo','supervisor'))");
         DB::statement('ALTER TABLE dispositivos_push ADD CONSTRAINT dispositivos_push_desactivado_chk CHECK (activo OR desactivado_en IS NOT NULL)');
 
@@ -198,7 +201,9 @@ return new class extends Migration
             $table->unsignedSmallInteger('intentos')->default(0);
             $table->string('error', 1000)->nullable();
             $table->string('motivo_descarte', 40)->nullable();
-            $table->string('id_externo', 300)->nullable();
+            $table->string('id_externo', 300)->nullable()->comment('Id del proveedor (FCM: projects/.../messages/...; varios tokens separados por coma)');
+            $table->string('codigo_error', 60)->nullable()->comment('Código del proveedor del último intento (UNREGISTERED, QUOTA_EXCEEDED, HTTP 503...)');
+            $table->timestampTz('ultimo_intento_en')->nullable();
             $table->string('clave_idempotencia', 220);
             $table->timestampTz('programado_para')->nullable()->comment('Diferido por horario de silencio');
             $table->timestampTz('bloqueado_hasta')->nullable()->comment('Reclamo del worker que envía (evita doble envío concurrente)');

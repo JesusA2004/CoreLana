@@ -114,14 +114,17 @@ it('rechaza puntos fuera de la jornada abierta o fuera del horario (sin rastreo 
     ]], ['Idempotency-Key' => 'k1'])->assertCreated();
 
     expect($r->json('data.aceptados'))->toBe(1)
-        ->and(collect($r->json('data.rechazados'))->pluck('motivo', 'indice')->all())
-        ->toBe([0 => 'antes_de_jornada', 2 => 'fuera_de_horario', 3 => 'fecha_futura']);
+        ->and(collect($r->json('data.rechazados'))->pluck('codigo', 'indice')->all())
+        ->toBe([0 => 'fuera_de_jornada', 2 => 'fuera_de_horario', 3 => 'fecha_futura'])
+        ->and($r->json('data.rechazados.0.detalle'))->toBe('antes_de_jornada')
+        ->and($r->json('data.rechazados.2.motivo'))->toMatch('/futuro/');
 
     app(ServicioJornadas::class)->cerrar($jornada, $this->gestor);
 
     // Jornada cerrada: solo puntos offline capturados durante la jornada (dentro de la gracia de sincronización).
     $r2 = $this->postJson($url, ['puntos' => [terPunto(0.0001, 6), terPunto(0.0001, 7, 10, ['offline' => true])]], ['Idempotency-Key' => 'k2'])->assertCreated();
-    expect($r2->json('data.aceptados'))->toBe(1)->and($r2->json('data.rechazados.0.motivo'))->toBe('jornada_cerrada');
+    expect($r2->json('data.aceptados'))->toBe(1)->and($r2->json('data.rechazados.0.codigo'))->toBe('fuera_de_jornada')
+        ->and($r2->json('data.rechazados.0.detalle'))->toBe('jornada_cerrada');
 
     CarbonImmutable::setTestNow(CarbonImmutable::parse('2026-12-13 02:00:00', 'UTC'));
     $this->postJson($url, ['puntos' => [terPunto(0.0001, 8, 10, ['offline' => true])]], ['Idempotency-Key' => 'k3'])

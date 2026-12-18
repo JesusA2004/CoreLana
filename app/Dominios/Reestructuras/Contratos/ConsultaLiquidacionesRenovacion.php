@@ -27,4 +27,13 @@ interface ConsultaLiquidacionesRenovacion
 
     /** Desembolsos informa la liquidación aplicada (idempotente; una sola vez por relación). */
     public function registrarLiquidacion(string $creditoAnteriorUuid, string $creditoNuevoUuid, string $monto, string $movimientoUuid): void;
+
+    /**
+     * Renovación/refinanciamiento/unificación tramitada en Originación (sin solicitud de Reestructuras): al
+     * liquidar el crédito anterior con el desembolso del nuevo, Desembolsos registra la relación ya liquidada
+     * para que el árbol de créditos la muestre. Idempotente por (origen, destino). Requiere transacción.
+     *
+     * @param  string  $tipo  renovacion | refinanciamiento | unificacion
+     */
+    public function registrarRelacionLiquidada(string $creditoAnteriorUuid, string $creditoNuevoUuid, string $tipo, string $monto, string $movimientoUuid, CarbonImmutable $fecha): void;
 }

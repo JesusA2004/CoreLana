@@ -61,6 +61,9 @@ final class Permisos implements CatalogoPermisos
             'organizacion.configuracion.ver' => ['descripcion' => 'Consultar configuraciones de la empresa'],
             'organizacion.configuracion.editar' => ['descripcion' => 'Editar configuraciones de la empresa', 'sensible' => true],
 
+            'organizacion.temporada.ver' => ['descripcion' => 'Consultar la decoración de temporada de la empresa'],
+            'organizacion.temporada.configurar' => ['descripcion' => 'Configurar la decoración de temporada (activar, excluir, fijar, vista previa)'],
+
             'organizacion.suscripcion.ver' => ['descripcion' => 'Consultar la suscripción y el plan'],
             'organizacion.modulo.ver' => ['descripcion' => 'Consultar módulos activos'],
             'organizacion.modulo.activar' => ['descripcion' => 'Activar módulos de la empresa', 'sensible' => true],

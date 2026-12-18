@@ -24,6 +24,8 @@ final class RecursoDispositivoPush extends JsonResource
             'uuid' => $this->uuid,
             'plataforma' => $this->plataforma->value,
             'app' => $this->app->value,
+            'identificador_dispositivo' => $this->identificador_dispositivo,
+            'version_app' => $this->version_app,
             'activo' => $this->activo,
             'ultima_actualizacion' => $this->ultima_actualizacion->toIso8601String(),
         ];

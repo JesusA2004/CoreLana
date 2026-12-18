@@ -39,7 +39,7 @@ final class ConsultaRelacionesCreditos
             }
         }
         $creditos = Credito::query()->whereIn('id', array_keys($visitados))->get()->keyBy('id');
-        $solicitudes = SolicitudReestructura::query()->whereIn('id', array_map(fn (RelacionCredito $r) => $r->solicitud_reestructura_id, $aristas))->get()->keyBy('id');
+        $solicitudes = SolicitudReestructura::query()->whereIn('id', array_values(array_filter(array_map(fn (RelacionCredito $r) => $r->solicitud_reestructura_id, $aristas))))->get()->keyBy('id');
 
         $nodos = [];
         foreach ($creditos as $c) {
@@ -70,8 +70,8 @@ final class ConsultaRelacionesCreditos
                 'monto_trasladado' => (string) $r->monto_trasladado,
                 'monto_liquidado' => $r->monto_liquidado !== null ? (string) $r->monto_liquidado : null,
                 'liquidado_en' => $r->liquidado_en?->toIso8601String(),
-                'solicitud_uuid' => $solicitudes[$r->solicitud_reestructura_id]->uuid ?? null,
-                'folio' => $solicitudes[$r->solicitud_reestructura_id]->folio ?? null,
+                'solicitud_uuid' => ($r->solicitud_reestructura_id !== null ? $solicitudes[$r->solicitud_reestructura_id]->uuid ?? null : null),
+                'folio' => ($r->solicitud_reestructura_id !== null ? $solicitudes[$r->solicitud_reestructura_id]->folio ?? null : null),
             ];
         }
 

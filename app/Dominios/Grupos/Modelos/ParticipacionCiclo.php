@@ -11,7 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Integrante que participa en un ciclo (instantánea al iniciarlo) y su crédito individual (id, sin FK).
+ * Integrante que participa en un ciclo (instantánea al iniciarlo) y su crédito individual (FK compuesta por empresa a `creditos`).
  *
  * @property int $id
  * @property int $empresa_id

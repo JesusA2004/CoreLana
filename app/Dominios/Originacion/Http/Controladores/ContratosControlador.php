@@ -27,7 +27,7 @@ final class ContratosControlador extends ControladorOriginacion
      */
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->autorizar($request, Permisos::SOLICITUD_VER);
+        $usuario = $this->autorizarConsulta($request, Permisos::SOLICITUD_VER);
         $v = $request->validate([
             'numero_contrato' => ['sometimes', 'string', 'max:20', 'regex:/^[A-Za-z0-9]+$/'],
             'prefijo' => ['sometimes', 'boolean'],
@@ -40,6 +40,10 @@ final class ContratosControlador extends ControladorOriginacion
             ->when($numero !== null && ($v['prefijo'] ?? false), fn ($q) => $q->where('numero_contrato', 'like', $numero.'%'))
             ->when(isset($v['estado']), fn ($q) => $q->where('estado', $v['estado']))
             ->orderByDesc('id');
+        // Solo contratos de solicitudes de las sucursales/nodos donde el usuario tiene el permiso.
+        $solicitudes = SolicitudCredito::query()->select('solicitudes_credito.id');
+        $this->filtrarPorAlcance($solicitudes, $usuario, Permisos::SOLICITUD_VER, 'solicitudes_credito.sucursal_id', 'solicitudes_credito.nodo_id');
+        $q->whereIn('solicitud_credito_id', $solicitudes);
 
         return ContratoRecurso::collection($q->cursorPaginate($this->porPagina($request)));
     }

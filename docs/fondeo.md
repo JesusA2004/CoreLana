@@ -17,7 +17,7 @@ pruebas `tests/Feature/Fondeo`, `tests/Unit/Fondeo`.
 | `cuotas_pasivo_fondeo` | Calendario del pasivo generado con `GeneradorTablaAmortizacion` (Motor). CHECK total = capital + interés y saldo_final = saldo_inicial − capital. |
 | `pagos_pasivo` | Pagos al fondeador (capital, interés, parte del interés ya devengada, comisión). **Inmutable** (trigger). |
 | `devengos_interes_pasivo` | Devengo por rango de días. **Inmutable**, único por (disposición, fecha_hasta). |
-| `asignaciones_cartera_fondeo` | Crédito asignado (`asignado`) o cedido en garantía (`garantia`) a una fuente. `credito_id` **sin FK** hasta que exista `creditos`; índice único parcial: un crédito con a lo más UNA asignación activa. Instantáneas de producto/sucursal/cliente/monto para concentración. |
+| `asignaciones_cartera_fondeo` | Crédito asignado (`asignado`) o cedido en garantía (`garantia`) a una fuente. `credito_id` con FK compuesta `(empresa_id, credito_id)` → `creditos` (la migración de Fondeo corre después de Créditos); índice único parcial: un crédito con a lo más UNA asignación activa. Instantáneas de producto/sucursal/cliente/monto para concentración. |
 
 ## 2. Servicios para otros dominios
 

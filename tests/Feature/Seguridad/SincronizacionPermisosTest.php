@@ -38,6 +38,28 @@ it('actualiza metadatos y reporta/elimina huérfanos', function () {
     expect(DB::table('permissions')->where('name', 'viejo.recurso.accion')->exists())->toBeFalse();
 });
 
+it('retira seguridad.bitacora.* (sin endpoint; la bitácora es de Auditoría) como huérfanos que se eliminan', function () {
+    $catalogo = app(SincronizadorPermisos::class)->descubrir();
+    expect($catalogo[App\Dominios\Seguridad\Permisos::class])->not->toHaveKeys(['seguridad.bitacora.ver', 'seguridad.bitacora.exportar'])
+        ->and($catalogo[App\Dominios\Auditoria\Permisos::class])->toHaveKeys(['auditoria.bitacora.ver', 'auditoria.bitacora.exportar']);
+
+    // Base sincronizada antes del retiro: el permiso viejo existe y está asignado a un rol.
+    sincronizarPermisos();
+    asegurarPermisos(['seguridad.bitacora.ver', 'seguridad.bitacora.exportar']);
+    $empresa = Empresa::factory()->create();
+    app(CrearRolesBaseEmpresa::class)->ejecutar($empresa);
+    $rol = DB::table('roles')->where('empresa_id', $empresa->id)->where('name', 'auditor')->value('id');
+    $asignado = fn () => DB::table('role_has_permissions')->where('role_id', $rol)->join('permissions', 'permissions.id', '=', 'permission_id')->where('permissions.name', 'like', 'seguridad.bitacora.%')->exists();
+    expect($asignado())->toBeTrue(); // el patrón del auditor (*.ver) lo asignó
+
+    $r = app(SincronizadorPermisos::class)->sincronizar();
+    expect($r['huerfanos'])->toEqualCanonicalizing(['seguridad.bitacora.ver', 'seguridad.bitacora.exportar'])->and($r['eliminados'])->toBe(0);
+
+    $this->artisan('corelana:permisos:sincronizar', ['--eliminar-huerfanos' => true])->assertSuccessful();
+    expect(DB::table('permissions')->where('name', 'like', 'seguridad.bitacora.%')->exists())->toBeFalse()
+        ->and($asignado())->toBeFalse();
+});
+
 it('crea los roles base por empresa de forma aditiva e idempotente', function () {
     sincronizarPermisos();
     $a = Empresa::factory()->create();
@@ -77,7 +99,7 @@ it('el auditor solo lee y exporta; el cajero no administra seguridad', function 
 
     expect(collect($auditor)->reject($autoservicio)
         ->every(fn ($p) => str_ends_with($p, '.ver') || str_ends_with($p, '.exportar') || $p === 'seguridad.sesion.ver_todas'))->toBeTrue()
-        ->and($auditor)->toContain('seguridad.bitacora.ver', 'seguridad.sesion.ver_todas')
+        ->and($auditor)->toContain('auditoria.bitacora.ver', 'seguridad.sesion.ver_todas')->not->toContain('seguridad.bitacora.ver')
         ->and($cajero)->toContain('caja.sesion.abrir', 'seguridad.sesion.ver_propias', 'seguridad.sesion.cerrar_propias')
         ->and(collect($cajero)->reject($autoservicio)->filter(fn ($p) => str_starts_with($p, 'seguridad.'))->all())->toBe([]);
 });

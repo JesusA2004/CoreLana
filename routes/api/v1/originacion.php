@@ -75,6 +75,7 @@ Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])->prefix('o
     Route::post('comites/{comite}/miembros', [ComitesControlador::class, 'agregarMiembro'])->name('comites.miembros.agregar');
     Route::delete('miembros-comite/{miembro}', [ComitesControlador::class, 'retirarMiembro'])->name('comites.miembros.retirar');
     Route::post('comites/{comite}/sesiones', [ComitesControlador::class, 'abrirSesion'])->name('sesiones.abrir');
+    Route::get('sesiones-comite', [ComitesControlador::class, 'sesiones'])->name('sesiones.index');
     Route::get('sesiones-comite/{sesion}', [ComitesControlador::class, 'showSesion'])->name('sesiones.show');
     Route::post('sesiones-comite/{sesion}/cerrar', [ComitesControlador::class, 'cerrarSesion'])->name('sesiones.cerrar');
 

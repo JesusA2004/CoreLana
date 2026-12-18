@@ -23,8 +23,16 @@ use Illuminate\Support\Facades\DB;
  */
 final class ServicioDispositivosPush
 {
-    public function registrar(User $usuario, string $token, PlataformaPush $plataforma, AppMovil $app, ?int $dispositivoId = null, ?string $tokenAnterior = null): DispositivoPush
-    {
+    public function registrar(
+        User $usuario,
+        string $token,
+        PlataformaPush $plataforma,
+        AppMovil $app,
+        ?int $dispositivoId = null,
+        ?string $tokenAnterior = null,
+        ?string $identificadorDispositivo = null,
+        ?string $versionApp = null,
+    ): DispositivoPush {
         // Se lee de la BD: la instancia autenticada puede no traer columnas con valor por defecto.
         $esCliente = DB::table('users')->where('id', $usuario->id)->value('tipo_usuario') === 'cliente';
         if ($esCliente !== ($app === AppMovil::Cliente)) {
@@ -35,7 +43,9 @@ final class ServicioDispositivosPush
         $hash = DispositivoPush::hashToken($token);
         $ahora = CarbonImmutable::now();
 
-        return DB::transaction(function () use ($usuario, $token, $hash, $plataforma, $app, $dispositivoId, $tokenAnterior, $ahora): DispositivoPush {
+        $identificadorDispositivo = $identificadorDispositivo !== null && trim($identificadorDispositivo) !== '' ? trim($identificadorDispositivo) : null;
+
+        return DB::transaction(function () use ($usuario, $token, $hash, $plataforma, $app, $dispositivoId, $tokenAnterior, $ahora, $identificadorDispositivo, $versionApp): DispositivoPush {
             $registro = DispositivoPush::query()->where('token_hash', $hash)->lockForUpdate()->first();
 
             $atributos = [
@@ -43,6 +53,8 @@ final class ServicioDispositivosPush
                 'dispositivo_id' => $dispositivoId,
                 'plataforma' => $plataforma,
                 'app' => $app,
+                'identificador_dispositivo' => $identificadorDispositivo,
+                'version_app' => $versionApp,
                 'activo' => true,
                 'ultima_actualizacion' => $ahora,
                 'desactivado_en' => null,
@@ -59,6 +71,17 @@ final class ServicioDispositivosPush
                 DispositivoPush::query()
                     ->where('token_hash', DispositivoPush::hashToken($tokenAnterior))
                     ->where('usuario_id', $usuario->id)
+                    ->where('activo', true)
+                    ->update(['activo' => false, 'desactivado_en' => $ahora, 'motivo_desactivacion' => 'rotacion', 'updated_at' => $ahora]);
+            }
+
+            // Mismo equipo (id de instalación que manda la app) y app: el token nuevo reemplaza al anterior.
+            if ($identificadorDispositivo !== null) {
+                DispositivoPush::query()
+                    ->where('usuario_id', $usuario->id)
+                    ->where('identificador_dispositivo', $identificadorDispositivo)
+                    ->where('app', $app->value)
+                    ->where('id', '<>', $registro->id)
                     ->where('activo', true)
                     ->update(['activo' => false, 'desactivado_en' => $ahora, 'motivo_desactivacion' => 'rotacion', 'updated_at' => $ahora]);
             }
@@ -84,6 +107,29 @@ final class ServicioDispositivosPush
         }
 
         $this->desactivar($registro, 'baja_usuario');
+    }
+
+    /**
+     * Baja desde la app al cerrar sesión: por token y/o por id de instalación. Idempotente: lo que no
+     * existe o ya está inactivo no es error. Devuelve cuántos registros se desactivaron.
+     */
+    public function eliminarDeApp(User $usuario, ?string $token, ?string $identificadorDispositivo): int
+    {
+        $registros = DispositivoPush::query()->where('usuario_id', $usuario->id)->where('activo', true)
+            ->where(function ($q) use ($token, $identificadorDispositivo): void {
+                if ($token !== null && trim($token) !== '') {
+                    $q->orWhere('token_hash', DispositivoPush::hashToken($token));
+                }
+                if ($identificadorDispositivo !== null && trim($identificadorDispositivo) !== '') {
+                    $q->orWhere('identificador_dispositivo', trim($identificadorDispositivo));
+                }
+            })->get();
+
+        foreach ($registros as $registro) {
+            $this->desactivar($registro, 'baja_usuario');
+        }
+
+        return $registros->count();
     }
 
     public function desactivarPorInvalido(DispositivoPush $registro): void

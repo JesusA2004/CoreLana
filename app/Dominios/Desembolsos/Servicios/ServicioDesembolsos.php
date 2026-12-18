@@ -327,6 +327,10 @@ final class ServicioDesembolsos
             ));
             if (isset($relacionados[$anterior->uuid])) {
                 $this->reestructuras->registrarLiquidacion($anterior->uuid, $credito->uuid, (string) $d->monto, $res->movimientoUuid);
+            } else {
+                // Renovación tramitada en Originación: la relación entre créditos nace aquí, ya liquidada (G16).
+                $tipoRelacion = in_array($credito->origen_credito, ['renovacion', 'refinanciamiento', 'unificacion'], true) ? (string) $credito->origen_credito : 'renovacion';
+                $this->reestructuras->registrarRelacionLiquidada($anterior->uuid, $credito->uuid, $tipoRelacion, (string) $d->monto, $res->movimientoUuid, $ctx->fechaValor);
             }
             $liquidaciones[] = ['uuid' => $origen, 'descuento' => $d, 'anterior' => $anterior, 'resultado' => $res];
         }

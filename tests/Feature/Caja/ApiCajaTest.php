@@ -1,5 +1,6 @@
 <?php
 
+use App\Dominios\Caja\Enums\TipoMovimientoCaja;
 use App\Dominios\Caja\Modelos\Caja;
 use App\Dominios\Caja\Modelos\ComprobanteCaja;
 use App\Dominios\Caja\Modelos\MovimientoCaja;
@@ -245,4 +246,27 @@ it('transfiere entre cajas y gestiona diferencias por API con segregación', fun
     expect($this->autorizador->permisosVerificados())->toContain(Permisos::DIFERENCIA_AUTORIZAR);
 
     $this->getJson('/api/v1/caja/diferencias?estado=contabilizada')->assertOk()->assertJsonCount(1, 'data')->assertJsonPath('data.0.poliza_uuid', fn ($v) => is_string($v));
+});
+
+it('la bandeja de entregas pagina por cursor (keyset) sin repetir ni omitir entregas', function () {
+    [, $coordinadora] = E::boveda();
+    $uuids = [];
+    foreach (range(1, 3) as $i) {
+        $caja = E::caja(['fondo_fijo' => '0.00', 'conserva_fondo_fijo' => false]);
+        $cajero = User::factory()->create();
+        $sesion = E::abrir($caja, $cajero);
+        E::movimiento($sesion, $cajero, TipoMovimientoCaja::IngresoPago, '100.00');
+        E::cerrar($sesion, $cajero, '100.00', null, $coordinadora, false);
+        $uuids[] = E::entregaPendiente($sesion)->uuid;
+    }
+
+    ($this->como)($coordinadora);
+    $p1 = $this->getJson('/api/v1/caja/entregas?por_pagina=2')->assertOk()->assertJsonCount(2, 'data')->assertJsonMissingPath('meta.total');
+    $cursor = $p1->json('siguiente');
+    expect($cursor)->toBeString();
+    $p2 = $this->getJson('/api/v1/caja/entregas?por_pagina=2&cursor='.urlencode($cursor))->assertOk()
+        ->assertJsonCount(1, 'data')->assertJsonPath('siguiente', null);
+
+    // Orden descendente por id: la más reciente primero.
+    expect([...array_column($p1->json('data'), 'uuid'), ...array_column($p2->json('data'), 'uuid')])->toBe(array_reverse($uuids));
 });

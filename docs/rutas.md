@@ -71,13 +71,80 @@ IMMEDIATE`; cualquier fallo revierte todo y deja el plan `fallido`. La cartera s
 | `rutas.jornada_iniciada` / `rutas.jornada_cerrada` | `jornada_uuid, gestor_uuid, ruta_uuid, cobertura_uuid, inicio_en` / `… cerrada_por_uuid, fin_en, distancia_recorrida_metros, tiempo_activo_segundos, visitas_realizadas` |
 | `rutas.visita_registrada` | `visita_uuid, gestor_uuid, estado, resultado, cliente_uuid, referencia{tipo,id}, validacion_ubicacion, capturado_en, offline` |
 | `rutas.cobertura_autorizada` / `rutas.cobertura_finalizada` | `cobertura_uuid, ruta_uuid, gestor_titular_uuid, gestor_volante_uuid, motivo, entre_sucursales, estado, desde, hasta, destinatarios[]` |
+| `rutas.gestor_asignado` | `ruta_uuid, ruta_clave, rol, gestor_uuid, vigente_desde` (asignación manual, no por rotación) |
 | `rutas.rotacion_ejecutada` | `plan_uuid, folio, fecha_efectiva, cartera_sigue_a: "ruta", movimientos[{orden, ruta_uuid, ruta_clave, gestor_saliente_uuid, gestor_entrante_uuid}], ciclos` |
+
+## Contrato móvil de rastreo (app del gestor)
+
+Tomado de auditoria (`UbicacionesTrabajo`, `recorrido-nativo`) y adaptado a PostGIS. Solo hay rastreo con una
+jornada abierta y el aviso de rastreo aceptado. Fuera de la jornada no se guarda nada.
+
+**Antes de salir:** `GET /api/v1/rastreo/estado` devuelve:
+- `intervalo_sugerido_s`: `foreground` 15, `background` 60 y `distancia_background_metros` 50;
+- `ventana`: fuente `horario_operacion`, `ventana_empresa`, `sin_restriccion` o `sin_horario`, más `activa_ahora`,
+  `proximo_inicio_en` y `proximo_fin_en`. Las ventanas que cruzan la medianoche están soportadas;
+- `aviso`: `version`, `aceptado` y `exigible`;
+- `ultima_posicion`, con su `frescura`.
+
+**Aviso de consentimiento versionado** (`avisos_rastreo` y `aceptaciones_aviso_rastreo`, ambas inmutables):
+- `GET rastreo/aviso` devuelve el texto vigente. Si la empresa no publicó uno, se usa el aviso del sistema `sistema-1`.
+- `POST rastreo/aviso/aceptar {version, acepta: true}` registra la aceptación. Guarda el SHA-256 del texto aceptado,
+  el dispositivo y el origen.
+- `POST rastreo/avisos {version, titulo, texto}` publica un aviso nuevo. Requiere `rutas.aviso_rastreo.publicar`.
+  Si la versión ya existe responde 409.
+- Iniciar jornada acepta la versión vigente. Si el aviso de la empresa es exigible y la versión no coincide,
+  responde `rutas.aviso_desactualizado`.
+
+**Lote de puntos:** `POST jornadas/{uuid}/puntos {lote?, puntos: [...]}` acepta 30 lotes por minuto y hasta 50 puntos
+por lote (más de 50 devuelve 422 `lote_excedido`). Cada punto lleva:
+- obligatorios: `uuid` (generado en el dispositivo), `latitud`, `longitud` y `capturado_en` (ISO-8601);
+- opcionales: `precision_metros` (alias `precision_m`), `rumbo`, `velocidad` (alias `velocidad_mps`), `altitud`
+  (alias `altitud_m`), `bateria`, `estado_app` (`foreground` | `background`, por omisión `foreground`) y `fuente`
+  (`gps`, `red`, `fusionado`… en minúsculas con guion bajo).
+
+Un lote nunca se rechaza por un punto malo. La respuesta es 200/201 con `aceptados`, `duplicados`, `rechazados[]` y los
+intervalos sugeridos. Cada rechazado trae `{indice, uuid, codigo, motivo, detalle?}`. Códigos posibles:
+
+| codigo | Cuándo |
+|---|---|
+| `punto_invalido` | el elemento no es un objeto |
+| `uuid_invalido` | falta el `uuid` o no es válido |
+| `coordenadas_invalidas` | lat/lon fuera de rango o (0,0) |
+| `precision_invalida` | la precisión es negativa o no numérica |
+| `estado_app_invalido` | el valor no es `foreground` ni `background` |
+| `fecha_invalida` | `capturado_en` no se puede interpretar |
+| `fecha_futura` | más de 120 s en el futuro (`rutas.rastreo.segundos_tolerancia_futuro`) |
+| `fecha_antigua` | más de 24 h de antigüedad (`rutas.rastreo.horas_antiguedad_maxima`) |
+| `fuera_de_jornada` | `detalle`: `antes_de_jornada`, `despues_de_jornada` o `jornada_cerrada` |
+| `fuera_de_horario` | fuera de la ventana de operación |
+
+La idempotencia es por `uuid` del punto: un reenvío cuenta como `duplicado`, y también los duplicados dentro del mismo lote.
+El dispositivo borra sus puntos solo después de recibir la respuesta (acuse de dos fases, ADR 0006).
+
+**Última posición conocida:** `ultimas_posiciones_rastreo` guarda una fila por usuario. Solo un punto más reciente la
+reemplaza, y cada lote actualiza `ultima_comunicacion_en`. `GET` en vivo agrega `estado_app` y `frescura`:
+`reciente` hasta 2 min, `antigua` hasta 15 min y `sin_posicion_reciente` después
+(`rutas.rastreo.segundos_frescura_reciente|antigua`).
+
+**Difusión en vivo:** el evento `UbicacionGestorActualizada` se emite así:
+- se transmite como `rutas.ubicacion_actualizada`, en la cola `geolocalizacion`;
+- se emite después del commit, a lo más una vez cada 10 s por usuario (`rutas.rastreo.segundos_difusion_minima`);
+- usa el canal privado `empresas.{empresa_uuid}.sucursales.{sucursal_uuid}.rastreo`. La autorización está en
+  `CanalRastreoSucursal`: pide `rutas.ubicacion.ver_equipo` en el ámbito de esa sucursal y, si no puede
+  comprobarlo, niega el acceso;
+- si la difusión falla, el lote no se cae.
+
+**Configuración** (`configuraciones`, prefijo `rutas.rastreo.`): `max_puntos_por_lote` (50), `intervalo_foreground_s`,
+`intervalo_background_s`, `distancia_background_metros`, `ventana_inicio`, `ventana_fin` (HH:MM, ventana de la empresa
+cuando la ruta no tiene horario), `permitir_sin_horario`, los segundos de frescura y de difusión, y `aviso.version_vigente`.
 
 ## Particiones y retención
 
 `corelana:rutas:particiones [--meses=3] [--depurar] [--retencion=N]`, diario `onOneServer` (routes/console.php). Crea las
 particiones del mes actual y siguientes, mueve filas de DEFAULT y adjunta. `--depurar` elimina particiones más antiguas que
 la retención (por omisión 6 meses). La retención es global por partición (no por empresa): se usa el máximo configurado.
+`--depurar` también borra las últimas posiciones de jornadas cerradas con más de `rutas.retencion.dias_ultima_posicion`
+días (7). Los avisos y sus aceptaciones no se depuran, porque son la prueba del consentimiento.
 
 ## Permisos
 

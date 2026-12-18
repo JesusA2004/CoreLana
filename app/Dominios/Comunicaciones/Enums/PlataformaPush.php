@@ -8,4 +8,6 @@ enum PlataformaPush: string
 {
     case Android = 'android';
     case Ios = 'ios';
+    /** Navegador (Web Push vía FCM: bloque webpush con enlace). */
+    case Web = 'web';
 }

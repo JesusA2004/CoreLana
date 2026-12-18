@@ -30,12 +30,13 @@ final class CatalogoRolesBase
     public const RUTAS_GESTOR = [
         'rutas.jornada.iniciar', 'rutas.jornada.cerrar', 'rutas.jornada.ver_propia', 'rutas.rastreo.registrar',
         'rutas.visita.registrar', 'rutas.evidencia.subir', 'rutas.ruta.ver_propia', 'rutas.ruta.ver_cobertura',
+        'comunicaciones.dispositivo_push.registrar_propio', 'comunicaciones.dispositivo_push.eliminar_propio',
     ];
 
     /** Supervisión de equipo en Rutas (supervisor y gerente de sucursal). */
     public const RUTAS_SUPERVISION = [
         'rutas.ubicacion.ver_equipo', 'rutas.recorrido.ver', 'rutas.alerta.ver', 'rutas.alerta.gestionar',
-        'rutas.cobertura.ver', 'rutas.cobertura.crear', 'rutas.cobertura.finalizar', 'rutas.ruta.ver',
+        'rutas.cobertura.ver', 'rutas.cobertura.crear', 'rutas.cobertura.finalizar', 'rutas.ruta.ver', 'rutas.aviso_rastreo.publicar',
     ];
 
     /** Permisos `_propio` de Comunicaciones que reciben TODOS los roles base. */
@@ -60,6 +61,15 @@ final class CatalogoRolesBase
     public const GASTOS_CONSULTA = ['gastos.*.ver', 'gastos.gasto.exportar', 'gastos.reporte.*'];
 
     /** Créditos — consulta de campo/comercial (ver créditos, cartera, estado de cuenta) + cotizar liquidación. */
+    /** Bandeja de revisiones (mesa de control/supervisión): ver, tomar, asignar y resolver casos de su ámbito. */
+    public const REVISIONES_SUPERVISION = ['revisiones.bandeja.ver_propia', 'revisiones.bandeja.ver_sucursal', 'revisiones.caso.tomar',
+        'revisiones.caso.asignar', 'revisiones.caso.resolver', 'revisiones.caso.descartar', 'revisiones.escalamiento.recibir',
+        'revisiones.metricas.ver', 'revisiones.sla.ver', 'revisiones.bandeja.exportar'];
+
+    /** Dirección/regional: vista de todas las bandejas, escalamientos y métricas (sin resolver casos operativos). */
+    public const REVISIONES_DIRECCION = ['revisiones.bandeja.ver_todas', 'revisiones.escalamiento.recibir', 'revisiones.metricas.ver',
+        'revisiones.sla.ver', 'revisiones.bandeja.exportar'];
+
     public const CREDITOS_CONSULTA = ['creditos.*.ver', 'creditos.liquidacion.cotizar'];
 
     /** Créditos — supervisión de sucursal: traspasos de cartera (crear) y solicitud de condonación. */
@@ -99,26 +109,30 @@ final class CatalogoRolesBase
             ],
             'director' => [
                 'descripcion' => 'Dirección: consulta global, aprobaciones y reportes.',
-                'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', '*.autorizar', 'reportes.*', 'cortes.*', 'seguridad.delegacion.*'],
+                'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', '*.autorizar', 'reportes.*', 'cortes.*', 'seguridad.delegacion.*',
+                    // G0: la dirección publica versiones de producto (segregación: quien solicita la publicación no publica).
+                    'productos.version.publicar', ...self::REVISIONES_DIRECCION],
                 'excluir' => self::ADMINISTRACION_SEGURIDAD,
             ],
             'gerente_regional' => [
                 'descripcion' => 'Gerencia de región: sucursales, nodos y operación de su región.',
                 'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', 'organizacion.sucursal.*', 'organizacion.nodo.*',
                     'organizacion.geocerca.*', 'organizacion.horario.*', 'organizacion.dispositivo.*', 'cobranza.*', 'reportes.*', 'seguridad.delegacion.*',
-                    'rutas.rotacion.autorizar', 'rutas.rotacion.ejecutar', 'rutas.cobertura.autorizar_entre_sucursales', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_REGIONAL],
+                    'rutas.rotacion.autorizar', 'rutas.rotacion.ejecutar', 'rutas.cobertura.autorizar_entre_sucursales', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_REGIONAL, ...self::REVISIONES_DIRECCION],
                 'excluir' => self::ADMINISTRACION_SEGURIDAD,
             ],
             'gerente_sucursal' => [
                 'descripcion' => 'Gerencia de sucursal: nodos, cajas, cobranza y originación de su sucursal.',
                 'permisos' => [...$soloLectura, '*.aprobar', '*.rechazar', 'organizacion.nodo.*', 'organizacion.geocerca.*',
                     'organizacion.horario.*', 'organizacion.dispositivo.*', 'caja.*', 'cobranza.*', 'originacion.*', 'reportes.*', 'seguridad.delegacion.*',
-                    ...self::RUTAS_SUPERVISION, 'rutas.cobertura.autorizar', 'rutas.rotacion.crear', 'rutas.rotacion.validar', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_SUPERVISION],
-                'excluir' => [...self::ADMINISTRACION_SEGURIDAD, 'organizacion.nodo.crear'],
+                    // G5: autoriza las solicitudes de desembolso de su sucursal (límite por monto en limites_autorizacion).
+                    'desembolsos.solicitud.autorizar', 'desembolsos.solicitud.ver', 'desembolsos.solicitud.rechazar',
+                    ...self::RUTAS_SUPERVISION, 'rutas.cobertura.autorizar', 'rutas.rotacion.crear', 'rutas.rotacion.validar', ...self::GASTOS_AUTORIZADOR, ...self::CREDITOS_SUPERVISION, ...self::REVISIONES_SUPERVISION],
+                'excluir' => [...self::ADMINISTRACION_SEGURIDAD, 'organizacion.nodo.crear', 'caja.reglas_contables.*'],
             ],
             'supervisor' => [
                 'descripcion' => 'Supervisión de operación de campo y caja.',
-                'permisos' => ['*.ver', 'cobranza.*', 'caja.arqueo.*', 'organizacion.dispositivo.ver', ...self::RUTAS_SUPERVISION, ...self::CREDITOS_SUPERVISION],
+                'permisos' => ['*.ver', 'cobranza.*', 'caja.arqueo.*', 'organizacion.dispositivo.ver', ...self::RUTAS_SUPERVISION, ...self::CREDITOS_SUPERVISION, ...self::REVISIONES_SUPERVISION],
                 'excluir' => ['seguridad.*', 'organizacion.configuracion.*'],
             ],
             'analista_credito' => [
@@ -136,16 +150,18 @@ final class CatalogoRolesBase
             'ejecutivo' => [
                 'descripcion' => 'Ejecutivo comercial: prospección, alta de personas y solicitudes.',
                 'permisos' => ['personas.*', 'originacion.prospecto.*', 'originacion.solicitud.ver', 'originacion.solicitud.crear',
-                    'originacion.solicitud.editar', 'productos.*.ver', 'creditos.*.ver', 'pagos.*.ver', 'organizacion.sucursal.ver', ...self::GASTOS_SOLICITANTE, ...self::CREDITOS_CONSULTA],
+                    'originacion.solicitud.editar', 'originacion.solicitud.enviar_a_revision', 'productos.*.ver', 'creditos.*.ver', 'pagos.*.ver', 'organizacion.sucursal.ver', ...self::GASTOS_SOLICITANTE, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['personas.bloqueo.*', 'personas.*.eliminar'],
             ],
             'cajero' => [
                 'descripcion' => 'Operación de caja: apertura/cierre, cobros y recibos.',
                 'permisos' => ['caja.*', 'pagos.pago.*', 'pagos.recibo.*', 'creditos.*.ver', 'personas.*.ver',
-                    'desembolsos.desembolso.ver', 'desembolsos.desembolso.ejecutar', 'organizacion.nodo.ver', ...self::GASTOS_PAGADOR],
+                    'desembolsos.desembolso.ver', 'desembolsos.desembolso.ejecutar_efectivo', 'organizacion.nodo.ver',
+                    // G4: quien recibe el efectivo de un fondeo en SU caja confirma la recepción.
+                    'tesoreria.fondeo.ver', 'tesoreria.fondeo.confirmar_recepcion', ...self::GASTOS_PAGADOR],
                 // Regla de dos personas: el cajero entrega efectivo, nunca lo recibe ni custodia bóvedas.
                 'excluir' => ['caja.*.autorizar', 'caja.diferencia.*', 'pagos.pago.reversar', 'caja.entrega.recibir',
-                    'caja.entrega.rechazar', 'caja.boveda.*', 'caja.resguardo.*', 'caja.asignacion.gestionar'],
+                    'caja.entrega.rechazar', 'caja.boveda.*', 'caja.resguardo.*', 'caja.asignacion.gestionar', 'caja.reglas_contables.*'],
             ],
             'coordinador_caja' => [
                 'descripcion' => 'Coordinadora de caja y valores: recibe entregas de efectivo, custodia bóvedas, deposita y fondea cajas.',
@@ -154,19 +170,19 @@ final class CatalogoRolesBase
                     'caja.boveda.exportar', 'caja.deposito.registrar', 'caja.caja.ver', 'caja.sesion.abrir', 'caja.sesion.ver',
                     'caja.sesion.cerrar', 'caja.sesion.iniciar_corte', 'caja.movimiento.ver', 'caja.transferencia.*',
                     'caja.arqueo.ver', 'caja.arqueo.registrar', 'caja.comprobante.*', 'caja.denominacion.ver',
-                    'caja.historial.ver', 'caja.corte.ver', 'tesoreria.remesa.*', ...self::GASTOS_PAGADOR],
+                    'caja.historial.ver', 'caja.corte.ver', 'tesoreria.remesa.*', 'tesoreria.fondeo.ver', 'tesoreria.fondeo.confirmar_recepcion', ...self::GASTOS_PAGADOR],
                 'excluir' => [],
             ],
             'gestor' => [
                 'descripcion' => 'Gestor de cobranza en campo (app móvil).',
-                'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
+                'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar_campo', 'pagos.pago.simular', 'desembolsos.desembolso.ejecutar_campo', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
                     ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['cobranza.*.asignar', 'cobranza.*.exportar', 'cobranza.*.configurar'],
             ],
             'gestor_volante' => [
                 'descripcion' => 'Gestor volante: cubre rutas de otros gestores; lo cobrado entra a SU propia caja.',
                 // TODO(Cobranza/Créditos): lectura de cartera de toda la sucursal cuando esos catálogos la definan (docs/permisos.md).
-                'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
+                'permisos' => ['cobranza.*', 'pagos.pago.ver', 'pagos.pago.registrar_campo', 'pagos.pago.simular', 'desembolsos.desembolso.ejecutar_campo', 'creditos.*.ver', 'personas.*.ver', 'sincronizacion.*', 'organizacion.geocerca.ver',
                     ...self::CAJA_PERSONAL, ...self::RUTAS_GESTOR, ...self::CREDITOS_CONSULTA],
                 'excluir' => ['cobranza.*.asignar', 'cobranza.*.exportar', 'cobranza.*.configurar'],
             ],
@@ -179,12 +195,15 @@ final class CatalogoRolesBase
                     'personas.persona.ver', 'personas.persona.editar', 'personas.persona.buscar', 'personas.cliente.ver', 'personas.cliente.editar',
                     'personas.cliente.buscar', 'personas.cliente.vista_integral', 'personas.documento.ver', 'personas.documento.subir',
                     'personas.documento.validar', 'personas.identificacion.*', 'personas.domicilio.*', 'personas.contacto.*',
-                    'personas.referencia.*', 'personas.consentimiento.ver', 'personas.bloqueo.ver', ...self::RIESGOS_ANALISIS],
+                    'personas.referencia.*', 'personas.consentimiento.ver', 'personas.bloqueo.ver', ...self::RIESGOS_ANALISIS,
+                    'revisiones.bandeja.ver_propia', 'revisiones.bandeja.ver_sucursal', 'revisiones.caso.tomar', 'revisiones.caso.resolver'],
                 'excluir' => ['caja.*'],
             ],
             'tesorero' => [
                 'descripcion' => 'Tesorería: bancos, fondeos, remesas y desembolsos.',
-                'permisos' => ['tesoreria.*', 'desembolsos.*', 'caja.*.ver', 'caja.transferencia.*', 'pagos.conciliacion.*', 'pagos.*.ver', 'reportes.*'],
+                'permisos' => ['tesoreria.*', 'desembolsos.*', 'caja.*.ver', 'caja.transferencia.*', 'pagos.conciliacion.*', 'pagos.*.ver',
+                    // G10: registra los pagos recibidos por depósito o transferencia (estado de cuenta).
+                    'pagos.pago.registrar_bancario', 'reportes.*'],
                 'excluir' => [],
             ],
             'contador' => [
@@ -199,7 +218,7 @@ final class CatalogoRolesBase
             ],
             'cliente' => [
                 'descripcion' => 'Cliente final en la app: solo sus propios datos.',
-                'permisos' => ['*.*.ver_propio', '*.*.descargar_propio', 'cliente.*', 'creditos.cliente.consultar'],
+                'permisos' => ['*.*.ver_propio', '*.*.descargar_propio', 'cliente.*', 'creditos.cliente.consultar', 'comunicaciones.dispositivo_push.registrar_propio', 'comunicaciones.dispositivo_push.eliminar_propio'],
                 'excluir' => [],
             ],
         ];

@@ -25,8 +25,18 @@ Consumidores: apps Android/iOS (gestor y cliente) e integraciones. La UI web usa
 Sobre uniforme:
 
 ```json
-{ "error": { "codigo": "validacion", "mensaje": "Los datos enviados no son válidos.", "detalles": { "campo": ["..."] }, "id_correlacion": "01J..." } }
+{ "error": { "codigo": "validacion", "mensaje": "Falta el correo electrónico.", "detalles": { "correo": ["Falta el correo electrónico."] },
+             "errores": { "correo": ["Falta el correo electrónico."] }, "id_correlacion": "01J..." },
+  "message": "Falta el correo electrónico.", "errors": { "correo": ["Falta el correo electrónico."] } }
 ```
+
+- `mensaje` siempre es español claro para personas (qué falta o qué hacer); `codigo` es estable para las apps.
+- 422: `error.errores` (y `errors` en la raíz, formato Laravel) trae los mensajes por campo para marcar cada campo.
+- 429: cabecera `Retry-After` y `detalles.reintentar_en_segundos` cuando se conoce.
+- 500: `codigo: error_interno`, `mensaje: "Algo no salió bien de nuestro lado. Ya quedó registrado; intenta de nuevo en un
+  momento."` y `folio` (= `id_correlacion`) para soporte. Nunca incluye el texto de la excepción (solo en `depuracion`
+  con `APP_DEBUG=true`, desarrollo local).
+- Textos de validación: `lang/es/validation.php` (nombres de campo con artículo en `attributes`).
 
 | HTTP | `codigo` (ejemplos) |
 |---|---|
@@ -34,9 +44,12 @@ Sobre uniforme:
 | 401 | `no_autenticado`, `credenciales_invalidas`, `dispositivo_no_autorizado` |
 | 403 | `no_autorizado`, motivo del Autorizador (`sin_permiso`, `fuera_de_ambito`, `monto_excede_limite`, `segregacion_funciones`…), `empresa_no_autorizada`, `usuario_bloqueado`, `dispositivo_pendiente_autorizacion`, `dispositivo_asignado_a_otro_usuario`, `suscripcion_inactiva`, `sin_contexto_empresa` |
 | 404 | `no_encontrado` |
+| 405 | `metodo_no_permitido` |
 | 409 | `conflicto_idempotencia` |
+| 419 | `sesion_expirada` (CSRF de la SPA) |
 | 422 | `validacion`, `datos_invalidos`, `empresa_requerida`, `error_http` (reglas de negocio) |
 | 429 | `demasiados_intentos`, `demasiadas_solicitudes` |
+| 500 | `error_interno` (con `folio`) |
 
 Implementación: `App\Dominios\Seguridad\Http\ErroresApi` (registrar en `bootstrap/app.php` con
 `ErroresApi::registrar($exceptions)`) y `App\Dominios\Seguridad\Excepciones\ExcepcionApi` para errores de negocio

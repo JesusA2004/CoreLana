@@ -42,7 +42,7 @@ it('rechaza credenciales inválidas con el sobre de error y limita intentos', fu
     RateLimiter::clear('api-login:'.sha1('gestor@ejemplo.mx|127.0.0.1'));
 
     for ($i = 0; $i < 5; $i++) {
-        ($this->login)(['contrasena' => 'mala'])->assertStatus(401)
+        ($this->login)(['contrasena' => 'incorrecta-1'])->assertStatus(401)
             ->assertJsonPath('error.codigo', 'credenciales_invalidas')
             ->assertJsonStructure(['error' => ['codigo', 'mensaje', 'detalles', 'id_correlacion']]);
     }
@@ -149,7 +149,7 @@ it('un usuario bloqueado pierde sus tokens y no puede iniciar sesión', function
     olvidarAutenticacion();
 
     $this->withToken($token)->getJson('/api/v1/yo')->assertUnauthorized();
-    ($this->login)()->assertForbidden()->assertJsonPath('error.codigo', 'usuario_bloqueado');
+    ($this->login)()->assertUnauthorized()->assertJsonPath('error.codigo', 'credenciales_invalidas');
 });
 
 it('un token vencido es rechazado', function () {

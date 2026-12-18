@@ -89,9 +89,11 @@ return new class extends Migration
                 capturado_en           timestamptz NOT NULL,
                 recibido_en            timestamptz NOT NULL,
                 bateria                smallint NULL,
+                estado_app             varchar(10) NOT NULL DEFAULT 'foreground',
+                fuente                 varchar(20) NULL,
                 offline                boolean NOT NULL DEFAULT false,
                 lote_sincronizacion    uuid NULL,
-                huella                 uuid NOT NULL,
+                huella                 uuid NOT NULL,  -- uuid del punto enviado por el dispositivo, o md5(lat|lng|capturado_en)
                 estado_geocerca        varchar(15) NULL,
                 distancia_area_metros  numeric(12,2) NULL,
                 salto_imposible        boolean NOT NULL DEFAULT false,
@@ -101,6 +103,8 @@ return new class extends Migration
                 CONSTRAINT puntos_rastreo_origen_chk CHECK (origen IN ('gps','red','manual')),
                 CONSTRAINT puntos_rastreo_geocerca_chk CHECK (estado_geocerca IS NULL OR estado_geocerca IN ('dentro','fuera','baja_precision','sin_area')),
                 CONSTRAINT puntos_rastreo_bateria_chk CHECK (bateria IS NULL OR bateria BETWEEN 0 AND 100),
+                CONSTRAINT puntos_rastreo_estado_app_chk CHECK (estado_app IN ('foreground','background')),
+                CONSTRAINT puntos_rastreo_fuente_chk CHECK (fuente IS NULL OR fuente ~ '^[a-z_]{1,20}$'),
                 CONSTRAINT puntos_rastreo_precision_chk CHECK (precision_metros IS NULL OR precision_metros >= 0)
             ) PARTITION BY RANGE (capturado_en);
 
@@ -159,10 +163,86 @@ return new class extends Migration
         DB::statement("ALTER TABLE alertas_geocerca ADD CONSTRAINT alertas_geocerca_cierre_chk CHECK ((estado = 'abierta') = (cerrada_en IS NULL))");
         // Una alerta abierta por jornada y tipo: las repeticiones incrementan `ocurrencias`.
         DB::statement("CREATE UNIQUE INDEX alertas_geocerca_una_abierta ON alertas_geocerca (jornada_id, tipo) WHERE estado = 'abierta'");
+        // Contadores de la jornada actualizados con cada lote de puntos: espacio para HOT updates (docs/rendimiento.md).
+        DB::statement('ALTER TABLE jornadas_campo SET (fillfactor = 85)');
+
+        // ---- Última posición conocida por gestor (una fila por usuario y empresa) --------------
+        // Se actualiza con cada lote SOLO si el punto nuevo es más reciente (un respaldo offline que
+        // llega tarde nunca reemplaza la posición más nueva). El mapa en vivo solo la expone mientras
+        // la jornada está abierta; se depura a los rutas.retencion.dias_ultima_posicion días.
+        Schema::create('ultimas_posiciones_rastreo', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->foreignId('usuario_id')->constrained('users')->restrictOnDelete();
+            $table->unsignedBigInteger('jornada_id');
+            $table->unsignedBigInteger('ruta_id');
+            $table->unsignedBigInteger('sucursal_id');
+            $table->decimal('precision_metros', 8, 2)->nullable();
+            $table->decimal('rumbo', 5, 2)->nullable();
+            $table->decimal('velocidad', 8, 2)->nullable()->comment('m/s');
+            $table->decimal('altitud', 8, 2)->nullable()->comment('metros');
+            $table->smallInteger('bateria')->nullable();
+            $table->string('estado_app', 10)->default('foreground');
+            $table->string('fuente', 20)->nullable();
+            $table->timestampTz('capturado_en');
+            $table->timestampTz('recibido_en');
+            $table->timestampTz('ultima_comunicacion_en')->comment('Último lote recibido (aunque no traiga un punto más nuevo)');
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'usuario_id']);
+            $table->index(['empresa_id', 'sucursal_id', 'capturado_en']);
+            $table->foreign(['empresa_id', 'jornada_id'])->references(['empresa_id', 'id'])->on('jornadas_campo')->cascadeOnDelete();
+            $table->foreign(['empresa_id', 'ruta_id'])->references(['empresa_id', 'id'])->on('rutas')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'sucursal_id'])->references(['empresa_id', 'id'])->on('sucursales')->restrictOnDelete();
+        });
+        DB::statement('ALTER TABLE ultimas_posiciones_rastreo ADD COLUMN ubicacion geography(Point, 4326) NOT NULL');
+        DB::statement("ALTER TABLE ultimas_posiciones_rastreo ADD CONSTRAINT ultimas_posiciones_estado_app_chk CHECK (estado_app IN ('foreground','background'))");
+
+        // ---- Aviso de privacidad del rastreo: versiones publicadas y aceptación por usuario -------
+        Schema::create('avisos_rastreo', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('uuid')->unique();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->string('version', 30);
+            $table->string('titulo', 150);
+            $table->text('texto');
+            $table->timestampTz('vigente_desde');
+            $table->foreignId('publicado_por')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'id']);
+            $table->unique(['empresa_id', 'version']);
+            $table->index(['empresa_id', 'vigente_desde']);
+        });
+        DB::statement("ALTER TABLE avisos_rastreo ADD CONSTRAINT avisos_rastreo_version_chk CHECK (version ~ '^[A-Za-z0-9._-]{1,30}$')");
+        // Un aviso publicado no se edita: un cambio es una versión nueva (lo que el gestor aceptó no cambia).
+        DB::statement('CREATE TRIGGER avisos_rastreo_inmutable BEFORE UPDATE OR DELETE ON avisos_rastreo FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
+
+        Schema::create('aceptaciones_aviso_rastreo', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->foreignId('usuario_id')->constrained('users')->restrictOnDelete();
+            $table->unsignedBigInteger('aviso_id')->nullable()->comment('Null: versión de configuración o aviso del sistema');
+            $table->string('version', 30);
+            $table->char('huella_texto', 64)->comment('SHA-256 del texto aceptado');
+            $table->timestampTz('aceptado_en');
+            $table->unsignedBigInteger('dispositivo_id')->nullable();
+            $table->string('origen', 10)->comment('app | jornada');
+            $table->timestampTz('created_at')->nullable();
+
+            $table->unique(['empresa_id', 'usuario_id', 'version']);
+            $table->foreign(['empresa_id', 'aviso_id'])->references(['empresa_id', 'id'])->on('avisos_rastreo')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'dispositivo_id'])->references(['empresa_id', 'id'])->on('dispositivos')->restrictOnDelete();
+        });
+        DB::statement("ALTER TABLE aceptaciones_aviso_rastreo ADD CONSTRAINT aceptaciones_aviso_origen_chk CHECK (origen IN ('app','jornada'))");
+        DB::statement('CREATE TRIGGER aceptaciones_aviso_rastreo_inmutable BEFORE UPDATE OR DELETE ON aceptaciones_aviso_rastreo FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion()');
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('aceptaciones_aviso_rastreo');
+        Schema::dropIfExists('avisos_rastreo');
+        Schema::dropIfExists('ultimas_posiciones_rastreo');
         Schema::dropIfExists('alertas_geocerca');
         DB::statement('DROP TABLE IF EXISTS puntos_rastreo CASCADE');
         DB::statement('DROP SEQUENCE IF EXISTS puntos_rastreo_id_seq');

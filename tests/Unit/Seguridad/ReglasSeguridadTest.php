@@ -47,7 +47,7 @@ it('máquinas de estado: transiciones permitidas y terminales', function () {
 
 it('roles base: patrones y exclusiones', function () {
     $permisos = ['caja.sesion.abrir', 'caja.diferencia.autorizar', 'pagos.pago.aplicar', 'pagos.pago.reversar',
-        'seguridad.rol.crear', 'seguridad.bitacora.ver', 'creditos.estado_cuenta.ver_propio', 'organizacion.sucursal.ver'];
+        'seguridad.rol.crear', 'auditoria.bitacora.ver', 'creditos.estado_cuenta.ver_propio', 'organizacion.sucursal.ver'];
 
     expect(CatalogoRolesBase::resolver('cajero', $permisos))->toBe(['caja.sesion.abrir', 'pagos.pago.aplicar'])
         ->and(CatalogoRolesBase::resolver('cliente', $permisos))->toBe(['creditos.estado_cuenta.ver_propio'])

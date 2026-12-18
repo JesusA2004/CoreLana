@@ -6,6 +6,7 @@ use App\Dominios\Organizacion\Http\Controladores\ControladorHorarios;
 use App\Dominios\Organizacion\Http\Controladores\ControladorNodos;
 use App\Dominios\Organizacion\Http\Controladores\ControladorRegiones;
 use App\Dominios\Organizacion\Http\Controladores\ControladorSucursales;
+use App\Dominios\Organizacion\Http\Controladores\ControladorTemporadas;
 use App\Dominios\Organizacion\Http\Controladores\ControladorTiposNodo;
 use App\Dominios\Organizacion\Http\Controladores\ControladorZonas;
 use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
@@ -50,6 +51,9 @@ Route::prefix('organizacion')->name('organizacion.')
         Route::post('horarios', [ControladorHorarios::class, 'store'])->name('horarios.store');
         Route::patch('horarios/{horario}', [ControladorHorarios::class, 'update'])->whereUuid('horario')->name('horarios.update');
         Route::delete('horarios/{horario}', [ControladorHorarios::class, 'destroy'])->whereUuid('horario')->name('horarios.destroy');
+
+        Route::get('temporadas', [ControladorTemporadas::class, 'show'])->name('temporadas.show');
+        Route::put('temporadas', [ControladorTemporadas::class, 'update'])->name('temporadas.update');
 
         Route::get('dispositivos', [ControladorDispositivos::class, 'index'])->name('dispositivos.index');
         Route::get('dispositivos/{dispositivo}', [ControladorDispositivos::class, 'show'])->whereUuid('dispositivo')->name('dispositivos.show');

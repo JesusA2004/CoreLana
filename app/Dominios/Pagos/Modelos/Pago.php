@@ -42,6 +42,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property CanalPago $canal
  * @property string|null $origen_offline_uuid
  * @property int|null $dispositivo_id
+ * @property string|null $folio_ticket
  * @property int|null $caja_id
  * @property int|null $sesion_caja_id
  * @property int|null $movimiento_caja_id

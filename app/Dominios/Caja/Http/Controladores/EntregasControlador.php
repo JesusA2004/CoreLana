@@ -11,10 +11,14 @@ use App\Dominios\Caja\Modelos\Caja;
 use App\Dominios\Caja\Modelos\ComprobanteCaja;
 use App\Dominios\Caja\Modelos\EntregaEfectivo;
 use App\Dominios\Caja\Permisos;
+use App\Dominios\Caja\Servicios\ServicioAsignacionesCaja;
 use App\Dominios\Caja\Servicios\ServicioComprobantesCaja;
 use App\Dominios\Caja\Servicios\ServicioEntregasEfectivo;
+use App\Models\User;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -25,7 +29,11 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class EntregasControlador extends ControladorCaja
 {
-    /** Bandeja: por omisión las pendientes de recepción dirigidas al usuario (coordinadora). */
+    /**
+     * Bandeja: por omisión las pendientes de recepción dirigidas al usuario (coordinadora).
+     * Paginación por cursor (keyset sobre id descendente), como el resto de la API de Caja:
+     * `?cursor=<siguiente>`; sin conteo total (evita COUNT(*) sobre la tabla completa).
+     */
     public function index(Request $request): JsonResponse
     {
         $usuario = $this->autorizar($request, Permisos::ENTREGA_VER);
@@ -33,20 +41,18 @@ final class EntregasControlador extends ControladorCaja
             'estado' => ['nullable', 'in:pendiente_recepcion,recibida,rechazada'],
             'todas' => ['nullable', 'boolean'],
             'por_pagina' => ['nullable', 'integer', 'min:1', 'max:200'],
+            'cursor' => ['nullable', 'string', 'max:500'],
         ]);
         $consulta = EntregaEfectivo::query()->orderByDesc('id')
             ->where('estado', $filtros['estado'] ?? EstadoEntregaEfectivo::PendienteRecepcion->value);
         if (! ($filtros['todas'] ?? false)) {
             $consulta->where(fn ($q) => $q->where('recibido_por', $usuario->id)->orWhere('entregado_por', $usuario->id));
         }
-        $pagina = $consulta->paginate((int) ($filtros['por_pagina'] ?? 50));
+        $pagina = $consulta->cursorPaginate((int) ($filtros['por_pagina'] ?? 50));
         $visibles = collect($pagina->items())->filter(fn (EntregaEfectivo $e) => $e->recibido_por === $usuario->id || $e->entregado_por === $usuario->id
             || $this->autorizador->puede($usuario, Permisos::ENTREGA_VER, Caja::query()->findOrFail($e->caja_id)->ambito()));
 
-        return response()->json([
-            'data' => $visibles->map(fn (EntregaEfectivo $e) => PresentadorCaja::entrega($e))->values()->all(),
-            'meta' => ['pagina' => $pagina->currentPage(), 'total' => $pagina->total()],
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, $visibles->map(fn (EntregaEfectivo $e) => PresentadorCaja::entrega($e))->values()->all()));
     }
 
     public function show(Request $request, string $entrega): JsonResponse
@@ -55,6 +61,51 @@ final class EntregasControlador extends ControladorCaja
         $this->autorizar($request, Permisos::ENTREGA_VER, Caja::query()->findOrFail($modelo->caja_id));
 
         return response()->json(['data' => PresentadorCaja::entrega($modelo)]);
+    }
+
+    /**
+     * Coordinadoras seleccionables para entregar el efectivo de una caja: usuarios con
+     * caja.entrega.recibir en el ámbito de la caja (Autorizador real: rol, delegación, vigencia),
+     * con asignación vigente que cubre su sucursal, no bloqueados y distintos de quien consulta
+     * (nadie se entrega a sí mismo). Lo puede consultar quien cierra o registra la entrega.
+     */
+    public function coordinadoras(Request $request, string $caja, ServicioAsignacionesCaja $asignaciones): JsonResponse
+    {
+        $modelo = $this->buscarCaja($caja);
+        $usuario = $this->usuario($request);
+        if (! $this->autorizador->puede($usuario, Permisos::SESION_CERRAR, $modelo->ambito())) {
+            $this->autorizador->verificar($usuario, Permisos::ENTREGA_REGISTRAR, $modelo->ambito());
+        }
+        $sucursal = DB::table('sucursales as s')->leftJoin('zonas as z', 'z.id', '=', 's.zona_id')
+            ->where('s.id', $modelo->sucursal_id)->first(['s.id', 's.zona_id', 'z.region_id']);
+        $ahora = now();
+        $candidatos = DB::table('asignaciones_organizacionales as a')
+            ->join('users as u', 'u.id', '=', 'a.usuario_id')
+            ->where('a.empresa_id', $modelo->empresa_id)->where('a.activa', true)->whereNull('a.revocada_en')
+            ->where('a.vigente_desde', '<=', $ahora)
+            ->where(fn ($q) => $q->whereNull('a.vigente_hasta')->orWhere('a.vigente_hasta', '>', $ahora))
+            ->whereNull('u.bloqueado_en')->where('u.id', '<>', $usuario->id)
+            ->where(function ($q) use ($sucursal, $modelo) {
+                $q->where('a.nivel', 'empresa')->orWhere('a.sucursal_id', $modelo->sucursal_id);
+                if ($sucursal?->zona_id !== null) {
+                    $q->orWhere(fn ($w) => $w->where('a.nivel', 'zona')->where('a.zona_id', $sucursal->zona_id));
+                }
+                if ($sucursal?->region_id !== null) {
+                    $q->orWhere(fn ($w) => $w->where('a.nivel', 'region')->where('a.region_id', $sucursal->region_id));
+                }
+            })
+            ->distinct()->orderBy('u.id')->limit(300)->pluck('u.id');
+
+        $ambito = $modelo->ambito();
+        $datos = User::query()->whereIn('id', $candidatos)->orderBy('name')->get()
+            ->filter(fn (User $u) => $this->autorizador->puede($u, Permisos::ENTREGA_RECIBIR, $ambito))
+            ->map(fn (User $u) => [
+                'uuid' => $u->uuid,
+                'nombre' => $u->name,
+                'bovedas' => array_map(fn (Caja $b) => ['uuid' => $b->uuid, 'codigo' => $b->codigo, 'nombre' => $b->nombre], $asignaciones->bovedasDe($u)),
+            ])->values()->all();
+
+        return response()->json(['data' => $datos]);
     }
 
     /** Nueva entrega de una sesión pendiente_entrega cuya entrega anterior fue rechazada. */
@@ -103,7 +154,7 @@ final class EntregasControlador extends ControladorCaja
     public function depositar(Request $request, string $entrega, ServicioEntregasEfectivo $servicio): JsonResponse
     {
         $modelo = $this->buscar($entrega);
-        $usuario = $this->usuario($request);
+        $usuario = $this->autorizarDestino($request, $modelo);
         $datos = $request->validate([
             'cuenta_contrapartida' => ['required', 'string', 'max:30'],
             'cuenta_bancaria_uuid' => ['required', 'uuid'],
@@ -120,7 +171,7 @@ final class EntregasControlador extends ControladorCaja
     public function trasladar(Request $request, string $entrega, ServicioEntregasEfectivo $servicio): JsonResponse
     {
         $modelo = $this->buscar($entrega);
-        $usuario = $this->usuario($request);
+        $usuario = $this->autorizarDestino($request, $modelo);
         $datos = $request->validate(['caja_destino_uuid' => ['required', 'uuid']]);
 
         return $this->idempotente($request, 'caja.resguardo.trasladar', ['entrega' => $modelo->uuid] + $datos, function () use ($servicio, $modelo, $usuario, $datos) {
@@ -162,6 +213,21 @@ final class EntregasControlador extends ControladorCaja
             }
             fclose($salida);
         }, 'entregas-efectivo.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /**
+     * Destinar el resguardo (depositar / trasladar): permiso caja.resguardo.destinar en el ámbito de la
+     * bóveda que resguarda el efectivo (o de la caja de origen si aún no tiene bóveda), con límite por el
+     * monto recibido y segregación: quien entregó el efectivo no decide su destino. El servicio además
+     * verifica caja.boveda.depositar / caja.boveda.traspasar dentro de la transacción.
+     */
+    private function autorizarDestino(Request $request, EntregaEfectivo $entrega): User
+    {
+        $usuario = $this->usuario($request);
+        $caja = Caja::query()->findOrFail($entrega->caja_resguardo_id ?? $entrega->caja_id);
+        $this->autorizador->verificarAprobacion($usuario, (int) $entrega->entregado_por, Permisos::RESGUARDO_DESTINAR, $caja->ambito(), $entrega->monto_recibido ?? $entrega->monto);
+
+        return $usuario;
     }
 
     private function buscar(string $uuid): EntregaEfectivo

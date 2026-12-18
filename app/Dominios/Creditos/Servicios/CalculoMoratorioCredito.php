@@ -33,6 +33,9 @@ use Illuminate\Support\Facades\DB;
  *  - Un movimiento con fecha valor anterior a lo ya calculado (pago sincronizado días después, reverso)
  *    cambia la historia: la diferencia sale NEGATIVA y ServicioCredito::asentarMoratorio la compensa
  *    con un movimiento nuevo (nunca UPDATE del libro).
+ *  - Crédito migrado: lo asentado como saldo inicial de migración (moratorio de Lendus al corte) es
+ *    parte de lo debido; el saldo inicial tiene fecha valor = corte, así que la base anterior al corte
+ *    es cero y CoreLana solo calcula del corte en adelante.
  */
 final class CalculoMoratorioCredito
 {
@@ -88,8 +91,11 @@ final class CalculoMoratorioCredito
     public function debido(Credito $credito, VersionCondicionesCredito $version, Cuota $cuota, CarbonImmutable $fecha): array
     {
         $cero = Decimal::monto(0);
+        // Crédito migrado: el moratorio generado en el sistema anterior hasta la fecha de corte es
+        // debido tal cual; el de CoreLana corre después del corte sobre la base asentada en el corte.
+        [$migrado, $migradoIva] = $credito->esMigrado() ? $this->migrado($cuota) : [$cero, $cero];
         if (! $version->tasa_moratoria_anual->isPositive() || ! $cuota->fecha_limite->lessThan($fecha)) {
-            return [$cero, $cero];
+            return [$migrado, $migradoIva];
         }
         $limite = $cuota->fecha_limite;
         // Historia de la base: deltas de saldo por concepto (sin moratorio) y fecha valor < F.
@@ -147,6 +153,31 @@ final class CalculoMoratorioCredito
             }
         }
         $tramo($fecha);
+
+        return [$interes->plus($migrado), $iva->plus($migradoIva)];
+    }
+
+    /**
+     * Moratorio (interés, IVA) asentado como saldo inicial de migración en la cuota, neto de su reverso.
+     *
+     * @return array{0: BigDecimal, 1: BigDecimal}
+     */
+    private function migrado(Cuota $cuota): array
+    {
+        $filas = DB::select(
+            "SELECT d.categoria, COALESCE(SUM(d.monto), 0) AS monto
+               FROM detalles_movimiento_credito d
+               JOIN movimientos_credito m ON m.id = d.movimiento_id
+              WHERE d.cuota_id = ? AND d.efecto = 'cargo' AND d.categoria IN ('interes_moratorio','iva_interes_moratorio')
+                AND (m.tipo = 'saldo_inicial_migracion'
+                     OR m.movimiento_reversado_id IN (SELECT o.id FROM movimientos_credito o WHERE o.credito_id = m.credito_id AND o.tipo = 'saldo_inicial_migracion'))
+              GROUP BY d.categoria",
+            [$cuota->id]
+        );
+        $interes = $iva = Decimal::monto(0);
+        foreach ($filas as $f) {
+            $f->categoria === 'interes_moratorio' ? $interes = Decimal::monto((string) $f->monto) : $iva = Decimal::monto((string) $f->monto);
+        }
 
         return [$interes, $iva];
     }

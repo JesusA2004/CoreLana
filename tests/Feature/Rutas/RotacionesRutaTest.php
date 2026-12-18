@@ -160,6 +160,11 @@ it('bloquea gestores con jornada abierta; si se abre después de validar, la eje
     $uuid = rotCrear($this, [[$this->r1, $this->d]]);
     $r = $this->postJson("/api/v1/rutas/rotaciones/{$uuid}/validar")->assertUnprocessable();
     expect($r->json('validacion.errores.0'))->toBe(['codigo' => 'jornada_abierta', 'gestor_uuid' => $this->a->uuid]);
+    // Sobre de error estándar: codigo, mensaje claro y errores por campo.
+    expect($r->json('error.codigo'))->toBe('rotacion_invalida')
+        ->and($r->json('error.mensaje'))->toContain('jornada de campo abierta')
+        ->and($r->json('error.errores.movimientos'))->toHaveCount(1)
+        ->and($r->json('error.id_correlacion'))->toBeString();
 
     app(ServicioJornadas::class)->cerrar($jornada, $this->a);
     $this->postJson("/api/v1/rutas/rotaciones/{$uuid}/validar")->assertOk()->assertJsonPath('data.estado', 'validado');

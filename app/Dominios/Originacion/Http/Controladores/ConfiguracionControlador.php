@@ -27,7 +27,7 @@ final class ConfiguracionControlador extends ControladorOriginacion
 {
     public function reglas(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::REGLA_EVALUACION_VER);
+        $this->autorizarConsulta($request, Permisos::REGLA_EVALUACION_VER);
         $todas = $request->boolean('incluir_retiradas');
         $reglas = ReglaEvaluacion::query()->when(! $todas, fn ($q) => $q->where('activa', true))->orderBy('prioridad')->orderBy('clave')->orderBy('version')->get();
 
@@ -80,7 +80,7 @@ final class ConfiguracionControlador extends ControladorOriginacion
 
     public function plantillas(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::PLANTILLA_CONTRATO_VER);
+        $this->autorizarConsulta($request, Permisos::PLANTILLA_CONTRATO_VER);
         $filas = PlantillaContrato::query()->orderByDesc('activa')->orderBy('codigo')->get();
 
         return response()->json(['data' => $filas->map(fn (PlantillaContrato $p) => $this->plantilla($p))->values()->all()]);
@@ -104,7 +104,7 @@ final class ConfiguracionControlador extends ControladorOriginacion
 
     public function motivosRechazo(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::MOTIVO_RECHAZO_VER);
+        $this->autorizarConsulta($request, Permisos::MOTIVO_RECHAZO_VER);
         $filas = MotivoRechazo::query()->when(! $request->boolean('incluir_inactivos'), fn ($q) => $q->where('activo', true))->orderBy('categoria')->orderBy('clave')->get();
 
         return response()->json(['data' => $filas->map(fn (MotivoRechazo $m) => $this->motivo($m))->values()->all()]);

@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Nucleo\Retencion\EjecutorRetencion;
 use App\Nucleo\Retencion\GuardiaInmutabilidad;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -176,4 +177,20 @@ it('la API de retención es solo para superadministrador con permiso', function 
     olvidarAutenticacion();
     $this->withHeaders($h)->getJson('/api/v1/auditoria/retencion/politicas')->assertOk()
         ->assertJsonPath('data.particionadas.1.tabla', 'puntos_rastreo');
+});
+
+it('purga las claves de idempotencia vencidas y conserva las vigentes (sustituye a corelana:idempotencia:purgar)', function () {
+    $clave = fn (string $c, string $expira) => DB::table('claves_idempotencia')->insertGetId([
+        'empresa_id' => $this->empresa->id, 'alcance' => 'pagos.aplicar', 'clave' => $c, 'hash_solicitud' => str_repeat('a', 64),
+        'estado' => 'completada', 'respuesta' => '{}', 'expira_en' => $expira, 'created_at' => now(), 'updated_at' => now(),
+    ]);
+    $vencida = $clave('vencida', now()->subMinute()->toIso8601String());
+    $vigente = $clave('vigente', now()->addHours(72)->toIso8601String());
+
+    $this->artisan('corelana:retencion:ejecutar', ['--tabla' => 'claves_idempotencia', '--ejecutar' => true])->assertSuccessful();
+
+    expect(DB::table('claves_idempotencia')->pluck('id')->all())->toBe([$vigente])
+        ->and(DB::table('claves_idempotencia')->where('id', $vencida)->exists())->toBeFalse()
+        ->and((int) DB::table('registros_retencion')->where('politica', 'claves_idempotencia')->value('filas_eliminadas'))->toBe(1)
+        ->and(array_key_exists('corelana:idempotencia:purgar', Artisan::all()))->toBeFalse();
 });

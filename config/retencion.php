@@ -66,7 +66,7 @@ return [
         ],
         'claves_idempotencia' => [
             'tabla' => 'claves_idempotencia', 'columna' => 'expira_en', 'tipo_columna' => 'timestamp', 'dias' => 0,
-            'descripcion' => 'Claves Idempotency-Key vencidas (equivale a corelana:idempotencia:purgar).',
+            'descripcion' => 'Claves Idempotency-Key vencidas (expira_en < ahora; sustituye al retirado corelana:idempotencia:purgar).',
         ],
         'failed_jobs' => [
             'tabla' => 'failed_jobs', 'columna' => 'failed_at', 'tipo_columna' => 'timestamp', 'dias' => 30,

@@ -97,6 +97,40 @@ final class ServicioLiquidacionesRenovacion implements ConsultaLiquidacionesReno
         });
     }
 
+    public function registrarRelacionLiquidada(string $creditoAnteriorUuid, string $creditoNuevoUuid, string $tipo, string $monto, string $movimientoUuid, CarbonImmutable $fecha): void
+    {
+        if (! in_array($tipo, ['renovacion', 'refinanciamiento', 'unificacion'], true)) {
+            throw new ErrorReestructura('tipo_relacion_invalido', 'Solo una renovación, refinanciamiento o unificación liga el crédito anterior con el nuevo.');
+        }
+        $montoDecimal = Decimal::monto(Decimal::desdeEntrada($monto));
+        if (! $montoDecimal->isPositive()) {
+            throw new ErrorReestructura('monto_invalido', 'El monto liquidado debe ser mayor a cero.');
+        }
+        DB::transaction(function () use ($creditoAnteriorUuid, $creditoNuevoUuid, $tipo, $montoDecimal, $movimientoUuid, $fecha): void {
+            $origen = Credito::query()->where('uuid', $creditoAnteriorUuid)->value('id');
+            $destino = Credito::query()->where('uuid', $creditoNuevoUuid)->value('id');
+            if ($origen === null || $destino === null) {
+                throw ErrorReestructura::noEncontrada('Crédito');
+            }
+            $existe = RelacionCredito::query()->where('credito_origen_id', $origen)->where('credito_destino_id', $destino)->exists();
+            if ($existe) {
+                return; // idempotente (o ya la registró Reestructuras)
+            }
+            $texto = $montoDecimal->__toString();
+            /** @var RelacionCredito $r */
+            $r = RelacionCredito::query()->create([
+                'credito_origen_id' => $origen, 'credito_destino_id' => $destino, 'tipo' => $tipo, 'solicitud_reestructura_id' => null,
+                'fecha' => $fecha->toDateString(), 'monto_cotizado' => $texto, 'monto_trasladado' => '0.00',
+                'monto_liquidado' => $texto, 'movimiento_liquidacion_uuid' => $movimientoUuid, 'liquidado_en' => Carbon::now(),
+            ]);
+            $this->auditoria->registrar('reestructuras.relacion.registrar', $r, null, ['tipo' => $tipo, 'monto_liquidado' => $texto], ['movimiento_uuid' => $movimientoUuid, 'origen' => 'desembolsos']);
+            $this->outbox->registrar('reestructuras.credito_anterior_liquidado', 'relacion_credito', $r->id, [
+                'relacion_uuid' => $r->uuid, 'tipo' => $tipo, 'credito_origen_id' => $origen, 'credito_destino_id' => $destino,
+                'monto_cotizado' => $texto, 'monto_liquidado' => $texto, 'movimiento_uuid' => $movimientoUuid,
+            ]);
+        });
+    }
+
     /** Registra la liquidación en la relación (una sola vez). Requiere transacción. */
     public function marcar(RelacionCredito $r, string $monto, string $movimientoUuid): void
     {

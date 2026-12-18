@@ -88,4 +88,19 @@ final class ParticionesRastreo
 
         return $eliminadas;
     }
+
+    /**
+     * Retención de la última posición conocida (privacidad): se borra la de jornadas cerradas cuyo punto
+     * tiene más de $dias días. Devuelve las filas eliminadas.
+     */
+    public function depurarUltimasPosiciones(int $dias, ?CarbonImmutable $ahora = null): int
+    {
+        $limite = ($ahora ?? CarbonImmutable::now())->subDays(max(1, $dias));
+
+        return DB::delete(
+            "DELETE FROM ultimas_posiciones_rastreo up USING jornadas_campo j
+              WHERE j.id = up.jornada_id AND j.estado = 'cerrada' AND up.capturado_en < ?",
+            [$limite->format('Y-m-d H:i:sP')]
+        );
+    }
 }

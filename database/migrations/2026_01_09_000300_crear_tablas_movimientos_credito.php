@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\Schema;
  */
 return new class extends Migration
 {
-    public const TIPOS = ['desembolso', 'cargo', 'moratorio', 'pago', 'condonacion', 'ajuste', 'recalculo', 'traspaso_vencida', 'traspaso_vigente', 'castigo', 'liquidacion', 'aplicacion_saldo', 'reverso'];
+    public const TIPOS = ['desembolso', 'cargo', 'moratorio', 'pago', 'condonacion', 'ajuste', 'recalculo', 'traspaso_vencida', 'traspaso_vigente', 'castigo', 'liquidacion', 'aplicacion_saldo', 'reverso', 'saldo_inicial_migracion'];
 
     public function up(): void
     {
@@ -34,8 +34,8 @@ return new class extends Migration
             $table->uuid('uuid')->unique();
             $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
             $table->unsignedBigInteger('credito_id');
-            $table->string('tipo', 20);
-            $table->string('clase_transaccion', 15)->nullable()->comment('PAGO, DESCUENTO, CONDONACION, AJUSTE, BONIFICACION, CASTIGO, REVERSO, SALDO_FAVOR (aplicación de saldo a favor)');
+            $table->string('tipo', 30);
+            $table->string('clase_transaccion', 15)->nullable()->comment('PAGO, DESCUENTO, CONDONACION, AJUSTE, BONIFICACION, CASTIGO, REVERSO, SALDO_FAVOR (aplicación de saldo a favor), MIGRACION (saldo inicial de un crédito migrado)');
             $table->string('operacion', 30)->nullable()->comment('pago_contrato, comision_apertura, acuerdo_cliente, unificacion, seguros, reestructura, gastos_cobranza, refinanciamiento, castigo, ajuste...');
             $table->decimal('monto', 24, 2)->comment('Importe del hecho (pago recibido, cargo, condonación...)');
             $table->decimal('monto_aplicado', 24, 2)->default(0)->comment('Parte aplicada a conceptos de cuotas');
@@ -70,7 +70,7 @@ return new class extends Migration
         });
         $tipos = "'".implode("','", self::TIPOS)."'";
         DB::statement("ALTER TABLE movimientos_credito ADD CONSTRAINT movimientos_credito_chk CHECK (tipo IN ({$tipos})
-            AND (clase_transaccion IS NULL OR clase_transaccion IN ('PAGO','DESCUENTO','CONDONACION','AJUSTE','BONIFICACION','CASTIGO','REVERSO','SALDO_FAVOR'))
+            AND (clase_transaccion IS NULL OR clase_transaccion IN ('PAGO','DESCUENTO','CONDONACION','AJUSTE','BONIFICACION','CASTIGO','REVERSO','SALDO_FAVOR','MIGRACION'))
             AND monto >= 0 AND monto_aplicado >= 0 AND excedente >= 0
             AND ((tipo = 'reverso') = (movimiento_reversado_id IS NOT NULL)))");
         DB::statement('CREATE INDEX movimientos_credito_registrado_brin ON movimientos_credito USING brin (registrado_en)');
@@ -130,6 +130,8 @@ return new class extends Migration
         foreach (['detalles_movimiento_credito', 'devengos'] as $tabla) {
             DB::unprepared("CREATE TRIGGER {$tabla}_inmutable BEFORE UPDATE OR DELETE ON {$tabla} FOR EACH ROW EXECUTE FUNCTION corelana_prohibir_modificacion();");
         }
+        // Solo inserción (docs/rendimiento.md): vacuum por inserción temprano mantiene el visibility map.
+        DB::statement('ALTER TABLE movimientos_credito SET (autovacuum_vacuum_insert_scale_factor = 0.05)');
     }
 
     public function down(): void

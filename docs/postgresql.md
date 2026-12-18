@@ -72,8 +72,11 @@ Reglas:
 
 ## 4. VACUUM, bloat y tablas de alta rotación
 
-Configuración global en `postgresql.comun.conf` (autovacuum agresivo, `naptime` de 15 s). Ajustes
-por tabla que se aplican en la migración del dominio dueño o en una de mantenimiento:
+Configuración global en `postgresql.comun.conf` (autovacuum agresivo, `naptime` de 15 s). Los ajustes
+por tabla **ya están aplicados en las migraciones de los dominios dueños** con los valores de
+docs/rendimiento.md (fuente de verdad; p. ej. `secuencias_folios` fillfactor 70, `eventos_outbox`
+scale 0.02). El bloque siguiente es orientativo para ajustes manuales en producción; `jobs` y
+`puntos_rastreo` (particionada: por partición) no se fijan en migraciones:
 
 ```sql
 -- Mucho UPDATE/DELETE: vacuum temprano

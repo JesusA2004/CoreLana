@@ -14,10 +14,12 @@ use App\Dominios\Creditos\Enums\EstrategiaExcedente;
 use App\Dominios\Creditos\Modelos\Credito;
 use App\Dominios\Creditos\ProveedorCreditos;
 use App\Dominios\Creditos\Servicios\ServicioCredito;
+use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Originacion\Acciones\GenerarContrato;
 use App\Dominios\Originacion\Acciones\MarcarListaParaDesembolso;
 use App\Dominios\Originacion\Acciones\RegistrarFirma;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -28,9 +30,9 @@ require_once __DIR__.'/../../Originacion/Soporte/apoyo.php';
  * @param  array<string, mixed>  $configProducto
  * @return array<string, mixed> contexto de prepararOriginacion + producto, version
  */
-function prepararCreditos(TestCase $prueba, array $configProducto = [], array $denegados = []): array
+function prepararCreditos(TestCase $prueba, array $configProducto = [], array $denegados = [], ?Empresa $empresa = null): array
 {
-    $c = prepararOriginacion($prueba, $denegados);
+    $c = prepararOriginacion($prueba, $denegados, $empresa);
     app()->register(ProveedorCreditos::class, true);
     [$producto, $version] = productoOriginacion($c['usuario'], $configProducto);
     $c['producto'] = $producto;
@@ -99,4 +101,23 @@ function saldosCuotas(Credito $credito): array
     }
 
     return $r;
+}
+
+/**
+ * Ids de $n créditos REALES (pendientes de desembolso, flujo completo) en una empresa ya existente,
+ * para pruebas de otros dominios que referencian `creditos` por FK (Fondeo, Grupos). Restaura el
+ * reloj real al terminar (prepararOriginacion lo fija).
+ *
+ * @return list<int>
+ */
+function creditosRealesEn(TestCase $prueba, Empresa $empresa, int $n): array
+{
+    $c = prepararCreditos($prueba, [], [], $empresa);
+    $ids = [];
+    for ($i = 0; $i < $n; $i++) {
+        $ids[] = creditoPendiente($c)->id;
+    }
+    Carbon::setTestNow();
+
+    return $ids;
 }

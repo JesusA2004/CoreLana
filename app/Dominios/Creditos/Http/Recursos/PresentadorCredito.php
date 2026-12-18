@@ -14,6 +14,7 @@ use App\Dominios\Creditos\Modelos\VersionCondicionesCredito;
 use App\Dominios\Creditos\Servicios\ServicioPagoSostenido;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * Representación pública (API v1): solo uuid, montos como cadena decimal, fechas Y-m-d / ISO-8601.
@@ -141,6 +142,30 @@ final class PresentadorCredito
         ];
     }
 
+    /**
+     * Regla de tasa aplicada sin exponer ids internos: `uuid` de la regla de Productos cuando se
+     * guardó su uuid (o un id numérico heredado que se traduce), `clave` para orígenes sin regla
+     * ('reestructura', migración, etc.).
+     *
+     * @return array{uuid: string|null, clave: string|null, descripcion: string|null}
+     */
+    public static function reglaTasa(?string $valor, ?string $descripcion): array
+    {
+        $uuid = null;
+        $clave = null;
+        if ($valor !== null && $valor !== '') {
+            if (Str::isUuid($valor)) {
+                $uuid = $valor;
+            } elseif (ctype_digit($valor)) {
+                $uuid = DB::table('reglas_tasa')->where('id', (int) $valor)->value('uuid');
+            } else {
+                $clave = $valor;
+            }
+        }
+
+        return ['uuid' => $uuid, 'clave' => $clave, 'descripcion' => $descripcion];
+    }
+
     /** @return array<string, mixed> */
     public static function version(VersionCondicionesCredito $v): array
     {
@@ -151,7 +176,7 @@ final class PresentadorCredito
             'fecha_inicio' => $v->fecha_inicio->toDateString(),
             'saldo_capital_inicial' => (string) $v->saldo_capital_inicial,
             'tasa_anual' => (string) $v->tasa_anual,
-            'regla_tasa' => ['id' => $v->regla_tasa_id, 'descripcion' => $v->regla_tasa_descripcion],
+            'regla_tasa' => self::reglaTasa($v->regla_tasa_id, $v->regla_tasa_descripcion),
             'numero_cuotas' => $v->numero_cuotas,
             'cuota_total' => $v->cuota_total !== null ? (string) $v->cuota_total : null,
         ];
@@ -210,6 +235,8 @@ final class PresentadorCredito
                 'omitidos' => $t->omitidos,
                 'porcentaje' => $t->total_creditos > 0 ? intdiv(($t->procesados + $t->omitidos) * 100, $t->total_creditos) : 0,
             ],
+            // Sondeo del avance de un traspaso en cola (GET devuelve `progreso` actualizado).
+            'progreso_url' => '/api/v1/creditos/traspasos/'.$t->uuid,
             'validado_en' => $t->validado_en?->toIso8601String(),
             'autorizado_en' => $t->autorizado_en?->toIso8601String(),
             'ejecutado_en' => $t->ejecutado_en?->toIso8601String(),

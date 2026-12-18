@@ -26,8 +26,9 @@ use Illuminate\Support\Facades\DB;
  * Inicio y cierre de jornadas de campo.
  *
  * Iniciar exige: ruta activa asignada al usuario (titular o suplente), día de operación de la ruta,
- * horario de operación vigente (ServicioHorarioRastreo), aviso de privacidad aceptado (versión) y que el
- * usuario no tenga otra jornada abierta (índice único parcial jornadas_campo_una_abierta).
+ * ventana de jornada vigente (ServicioHorarioRastreo), aviso de privacidad aceptado (versión vigente de
+ * ServicioAvisoRastreo; la aceptación queda en aceptaciones_aviso_rastreo) y que el usuario no tenga
+ * otra jornada abierta (índice único parcial jornadas_campo_una_abierta).
  *
  * Cerrar evalúa los puntos pendientes, cierra la alerta fuera_de_ruta abierta y calcula:
  *  - distancia_recorrida_metros = ST_Length(ST_MakeLine(puntos ORDER BY capturado_en)::geography),
@@ -49,6 +50,7 @@ final class ServicioJornadas
         private readonly Auditoria $auditoria,
         private readonly Outbox $outbox,
         private readonly ResolutorCoberturaRuta $coberturas,
+        private readonly ServicioAvisoRastreo $avisos,
     ) {}
 
     /**
@@ -73,10 +75,10 @@ final class ServicioJornadas
             throw new ErrorRutas('gestor_suspendido', 'La ruta está cubierta por un gestor volante durante su ausencia.', 403);
         }
 
-        $vigente = $this->config->texto($ruta->empresa_id, 'rutas.aviso_privacidad.version_vigente');
+        $aviso = $this->avisos->vigente($ruta->empresa_id, $ahora);
 
-        if ($vigente !== '' && $datos['aviso_privacidad_version'] !== $vigente) {
-            throw new ErrorRutas('aviso_desactualizado', 'Debe aceptar la versión vigente del aviso de privacidad.', 422, ['version_vigente' => $vigente]);
+        if ($aviso['exigible'] && $datos['aviso_privacidad_version'] !== $aviso['version']) {
+            throw new ErrorRutas('aviso_desactualizado', 'Debe aceptar la versión vigente del aviso de privacidad.', 422, ['version_vigente' => $aviso['version']]);
         }
 
         $zona = (string) (DB::table('sucursales')->where('id', $ruta->sucursal_id)->value('zona_horaria')
@@ -116,6 +118,9 @@ final class ServicioJornadas
                     DB::update('UPDATE jornadas_campo SET ubicacion_inicio = ST_SetSRID(ST_MakePoint(?, ?), 4326)::geography WHERE id = ?',
                         [(float) $datos['longitud'], (float) $datos['latitud'], $jornada->id]);
                 }
+
+                // Evidencia de consentimiento por usuario y versión (una vez; inmutable).
+                $this->avisos->aceptar($usuario, $ruta->empresa_id, $datos['aviso_privacidad_version'], 'jornada', $dispositivoId);
 
                 $this->auditoria->registrar('rutas.jornada.iniciada', $jornada, null, [
                     'ruta_id' => $ruta->id, 'aviso_privacidad_version' => $datos['aviso_privacidad_version'], 'dispositivo_id' => $dispositivoId,

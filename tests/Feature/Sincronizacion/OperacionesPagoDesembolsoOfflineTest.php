@@ -87,7 +87,9 @@ describe('pago offline', function () {
 
         // Folio del ticket ligado a la operación (y, por sus referencias, al pago).
         $uso = DB::table('usos_folio_dispositivo')->where('folio', $folio)->sole();
-        expect($uso->tipo_comprobante)->toBe('pago')->and($uso->operacion_uuid_cliente)->toBe($op['uuid_cliente']);
+        expect($uso->tipo_comprobante)->toBe('pago')->and($uso->operacion_uuid_cliente)->toBe($op['uuid_cliente'])
+            ->and($pago->folio_ticket)->toBe($folio) // también en la fila del pago, junto con su dispositivo
+            ->and(DB::table('usos_folio_dispositivo')->where('folio', $pago->folio_ticket)->value('operacion_uuid_cliente'))->toBe($op['uuid_cliente']);
 
         // Acuse perdido: el dispositivo reenvía el mismo lote dos veces.
         foreach (range(1, 2) as $_) {

@@ -217,12 +217,12 @@ it('API solo con uuid: fuente de fondeo, grupo y ruta se aceptan y exponen por u
         'fuente_fondeo_uuid' => $fuente->uuid, 'grupo_uuid' => $grupo->uuid, 'ruta_uuid' => $ruta->uuid,
         'fuente_fondeo_id' => 999, // ignorado: los ids internos no son entrada válida
     ]), claveIdem())->assertCreated()
-        ->assertJsonPath('fuente_fondeo_uuid', $fuente->uuid)
-        ->assertJsonPath('grupo_uuid', $grupo->uuid)
-        ->assertJsonPath('ruta_uuid', $ruta->uuid);
-    expect($r->json())->not->toHaveKeys(['id', 'fuente_fondeo_id', 'grupo_id', 'ruta_id']);
+        ->assertJsonPath('data.fuente_fondeo_uuid', $fuente->uuid)
+        ->assertJsonPath('data.grupo_uuid', $grupo->uuid)
+        ->assertJsonPath('data.ruta_uuid', $ruta->uuid);
+    expect($r->json('data'))->not->toHaveKeys(['id', 'fuente_fondeo_id', 'grupo_id', 'ruta_id']);
     /** @var SolicitudCredito $s */
-    $s = SolicitudCredito::query()->where('uuid', $r->json('uuid'))->firstOrFail();
+    $s = SolicitudCredito::query()->where('uuid', $r->json('data.uuid'))->firstOrFail();
     expect($s->fuente_fondeo_id)->toBe($fuente->id)->and($s->grupo_id)->toBe($grupo->id)->and($s->ruta_id)->toBe($ruta->id);
 
     // Listado (precarga sin N+1) y detalle.

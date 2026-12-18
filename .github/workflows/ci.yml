@@ -1,0 +1,233 @@
+# =============================================================================
+# CoreLana — integración continua (push y PR a main).
+#
+#   estatico    composer (caché) · pint --test · phpstan nivel 7 (2G) · shards completos ·
+#               OpenAPI al día (aviso mientras la API cambia a diario)
+#   frontend    npm ci (caché) · vite build (requiere PHP: wayfinder) · lint · vue-tsc ·
+#               vitest del motor de tickets (resources/js/lib/ticket)
+#   pruebas     Pest contra PostgreSQL 18 + PostGIS real, en shards paralelos por directorio
+#               (scripts/ci/shards.sh). Cada shard tiene su propio contenedor de base de datos.
+#
+# Sin secretos: las credenciales son de contenedores efímeros del propio job (placeholders).
+# Ninguna prueba llama proveedores reales (pagos, buró, push, correo): adaptadores sandbox.
+# Las acciones van fijadas por SHA (dependabot las actualiza); actions/cache por etiqueta
+# mayor hasta fijarla (TODO: fijar SHA).
+# =============================================================================
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PHP_VERSION: '8.4'
+  NODE_VERSION: '22'
+  PHP_EXTENSIONS: pdo_pgsql, pgsql, intl, bcmath, gmp, gd, zip, redis, pcntl, mbstring, exif
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  COMPOSER_NO_INTERACTION: '1'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  estatico:
+    name: Estilo, análisis estático y contrato API
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          ini-values: memory_limit=2G
+          tools: composer:v2
+          coverage: none
+
+      - name: Directorio de caché de Composer
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4 # TODO: fijar por SHA
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress
+
+      - name: Entorno
+        run: |
+          cp .env.example .env
+          php artisan key:generate --ansi
+
+      - name: Pint
+        run: vendor/bin/pint --test
+
+      - name: PHPStan (nivel 7)
+        run: vendor/bin/phpstan analyse --no-progress --memory-limit=2G
+
+      - name: Toda carpeta de pruebas pertenece a un shard
+        run: bash scripts/ci/shards.sh verificar
+
+      # Contrato OpenAPI (docs/api/openapi.json) generado desde las rutas; no requiere base de datos.
+      # Mientras la API cambia a diario es un aviso; volver bloqueante al estabilizar v1.
+      - name: OpenAPI al día
+        continue-on-error: true
+        run: php artisan corelana:api:openapi --verificar
+
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend (build, tipos, motor de tickets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # El plugin de Vite de wayfinder ejecuta artisan para generar rutas tipadas.
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          tools: composer:v2
+          coverage: none
+
+      - name: Directorio de caché de Composer
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4 # TODO: fijar por SHA
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Dependencias
+        run: |
+          composer install --prefer-dist --no-progress
+          cp .env.example .env
+          php artisan key:generate --ansi
+          npm ci --no-audit --no-fund
+
+      - name: Vite build
+        run: npm run build
+
+      - name: Lint y formato
+        run: npm run check
+
+      - name: Tipos (vue-tsc)
+        run: npm run types:check
+
+      - name: Motor de tickets (vitest)
+        run: npx vitest run --root resources/js/lib/ticket
+
+  # ---------------------------------------------------------------------------
+  pruebas:
+    name: Pest (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [unit, creditos, caja, originacion, campo, plataforma]
+
+    services:
+      postgres:
+        # Alinear con producción (docs/infraestructura.md). Tag 18-3.x de postgis/postgis.
+        image: postgis/postgis:18-3.6
+        env:
+          POSTGRES_USER: corelana
+          POSTGRES_PASSWORD: corelana_ci
+          POSTGRES_DB: corelana_testing
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U corelana -d corelana_testing"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --shm-size 256mb
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: corelana_testing
+      DB_USERNAME: corelana
+      DB_PASSWORD: corelana_ci
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: ${{ env.PHP_EXTENSIONS }}
+          ini-values: memory_limit=2G
+          tools: composer:v2
+          coverage: none
+
+      - name: Directorio de caché de Composer
+        id: composer-cache
+        run: echo "dir=$(composer config cache-files-dir)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache@v4 # TODO: fijar por SHA
+        with:
+          path: ${{ steps.composer-cache.outputs.dir }}
+          key: composer-${{ runner.os }}-${{ hashFiles('composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Composer install
+        run: composer install --prefer-dist --no-progress
+
+      - name: Entorno
+        run: |
+          cp .env.example .env
+          php artisan key:generate --ansi
+          php artisan config:clear --ansi
+
+      - name: Extensiones de PostgreSQL
+        env:
+          PGPASSWORD: corelana_ci
+        run: |
+          psql -h 127.0.0.1 -U corelana -d corelana_testing -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE EXTENSION IF NOT EXISTS postgis;
+          CREATE EXTENSION IF NOT EXISTS citext;
+          CREATE EXTENSION IF NOT EXISTS pg_trgm;
+          CREATE EXTENSION IF NOT EXISTS btree_gist;
+          SELECT postgis_full_version();
+          SQL
+
+      # Valida que las migraciones corren limpias sobre una base vacía (RefreshDatabase hará
+      # migrate:fresh después).
+      - name: Migraciones
+        run: php artisan migrate --force --no-interaction
+
+      - name: Pest
+        run: |
+          RUTAS="$(bash scripts/ci/shards.sh rutas '${{ matrix.shard }}')"
+          echo "Rutas: $RUTAS"
+          # shellcheck disable=SC2086
+          vendor/bin/pest $RUTAS --colors=always

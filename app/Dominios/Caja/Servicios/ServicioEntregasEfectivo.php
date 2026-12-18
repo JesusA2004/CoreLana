@@ -77,7 +77,9 @@ final class ServicioEntregasEfectivo
         }
 
         $entrega = EntregaEfectivo::query()->create([
-            'folio' => $this->folios->siguiente('entrega_efectivo', 'sucursal-'.$caja->sucursal_id, 'EE-', 8),
+            // Serie por empresa: el folio es único por empresa (entregas_efectivo no lleva sucursal);
+            // una serie por sucursal repetía EE-00000001 en la segunda sucursal.
+            'folio' => $this->folios->siguiente('entrega_efectivo', '', 'EE-', 8),
             'sesion_id' => $sesion->id,
             'caja_id' => $caja->id,
             'entregado_por' => $sesion->usuario_id,

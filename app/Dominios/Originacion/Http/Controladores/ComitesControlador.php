@@ -14,6 +14,8 @@ use App\Dominios\Originacion\Modelos\SesionComite;
 use App\Dominios\Originacion\Modelos\SolicitudCredito;
 use App\Dominios\Originacion\Modelos\SolicitudSesionComite;
 use App\Dominios\Originacion\Permisos;
+use App\Models\User;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -24,14 +26,15 @@ final class ComitesControlador extends ControladorOriginacion
 {
     public function index(Request $request): AnonymousResourceCollection
     {
-        $this->autorizar($request, Permisos::COMITE_VER);
+        $usuario = $this->autorizarConsulta($request, Permisos::COMITE_VER);
+        $q = Comite::query()->orderBy('id');
+        $this->filtrarPorAlcance($q, $usuario, Permisos::COMITE_VER, 'comites.sucursal_id');
 
-        return ComiteRecurso::collection(Comite::query()->orderBy('id')->cursorPaginate($this->porPagina($request)));
+        return ComiteRecurso::collection($q->cursorPaginate($this->porPagina($request)));
     }
 
     public function store(Request $request, GestionarComites $accion): JsonResponse
     {
-        $usuario = $this->autorizar($request, Permisos::COMITE_GESTIONAR);
         $v = $request->validate([
             'nombre' => ['required', 'string', 'max:150'],
             'quorum' => ['required', 'integer:strict', 'min:1'],
@@ -40,10 +43,12 @@ final class ComitesControlador extends ControladorOriginacion
             'miembros.*.usuario' => ['required', 'uuid', 'distinct'],
             'miembros.*.rol' => ['required', Rule::in(Catalogos::ROLES_COMITE)],
         ]);
+        $sucursalId = $this->id(Sucursal::class, $v['sucursal'] ?? null, 'sucursal');
+        $usuario = $this->autorizarEnSucursal($request, Permisos::COMITE_GESTIONAR, $sucursalId);
         $comite = $accion->crear([
             'nombre' => $v['nombre'],
             'quorum' => $v['quorum'],
-            'sucursal_id' => $this->id(Sucursal::class, $v['sucursal'] ?? null, 'sucursal'),
+            'sucursal_id' => $sucursalId,
             'miembros' => array_values(array_map(fn (array $m) => ['usuario_id' => (int) $this->idUsuario($m['usuario'], 'miembros'), 'rol' => (string) $m['rol']], $v['miembros'])),
         ], $usuario);
 
@@ -52,7 +57,7 @@ final class ComitesControlador extends ControladorOriginacion
 
     public function agregarMiembro(Request $request, Comite $comite, GestionarComites $accion): ComiteRecurso
     {
-        $this->autorizar($request, Permisos::COMITE_GESTIONAR);
+        $this->autorizarComite($request, Permisos::COMITE_GESTIONAR, $comite);
         $v = $request->validate(['usuario' => ['required', 'uuid'], 'rol' => ['required', Rule::in(Catalogos::ROLES_COMITE)]]);
         $accion->agregarMiembro($comite, (int) $this->idUsuario($v['usuario'], 'usuario'), $v['rol']);
 
@@ -61,7 +66,7 @@ final class ComitesControlador extends ControladorOriginacion
 
     public function retirarMiembro(Request $request, MiembroComite $miembro, GestionarComites $accion): JsonResponse
     {
-        $this->autorizar($request, Permisos::COMITE_GESTIONAR);
+        $this->autorizarComite($request, Permisos::COMITE_GESTIONAR, Comite::query()->findOrFail($miembro->comite_id));
         $accion->retirarMiembro($miembro);
 
         return response()->json(['data' => ['uuid' => $miembro->uuid, 'activo' => false]]);
@@ -69,25 +74,46 @@ final class ComitesControlador extends ControladorOriginacion
 
     public function abrirSesion(Request $request, Comite $comite, GestionarComites $accion): JsonResponse
     {
-        $usuario = $this->autorizar($request, Permisos::SESION_COMITE_GESTIONAR);
+        $usuario = $this->autorizarComite($request, Permisos::SESION_COMITE_GESTIONAR, $comite);
         $v = $request->validate(['fecha_sesion' => ['sometimes', 'date']]);
         $sesion = $accion->abrirSesion($comite, $usuario, isset($v['fecha_sesion']) ? Carbon::parse($v['fecha_sesion']) : null);
 
         return response()->json(['data' => $this->sesion($sesion)], 201);
     }
 
+    /**
+     * Sesiones de comité (por omisión las abiertas) de los comités dentro del alcance del usuario,
+     * para la bandeja del comité. `?estado=abierta|cerrada`. Paginación por cursor estándar.
+     */
+    public function sesiones(Request $request): JsonResponse
+    {
+        $usuario = $this->autorizarConsulta($request, Permisos::COMITE_VER);
+        $f = $request->validate(['estado' => ['sometimes', Rule::in(['abierta', 'cerrada'])]]);
+        $comites = Comite::query()->select('comites.id');
+        $this->filtrarPorAlcance($comites, $usuario, Permisos::COMITE_VER, 'comites.sucursal_id');
+        $pagina = SesionComite::query()->where('estado', $f['estado'] ?? 'abierta')->whereIn('comite_id', $comites)
+            ->orderByDesc('fecha_sesion')->orderByDesc('id')->cursorPaginate($this->porPagina($request));
+
+        return response()->json(PaginaCursor::respuesta($pagina, array_map(fn (SesionComite $s) => $this->sesion($s), $pagina->items())));
+    }
+
     public function showSesion(Request $request, SesionComite $sesion): JsonResponse
     {
-        $this->autorizar($request, Permisos::COMITE_VER);
+        $this->autorizarComite($request, Permisos::COMITE_VER, Comite::query()->findOrFail($sesion->comite_id));
 
         return response()->json(['data' => $this->sesion($sesion)]);
     }
 
     public function cerrarSesion(Request $request, SesionComite $sesion, GestionarComites $accion): JsonResponse
     {
-        $this->autorizar($request, Permisos::SESION_COMITE_GESTIONAR);
+        $this->autorizarComite($request, Permisos::SESION_COMITE_GESTIONAR, Comite::query()->findOrFail($sesion->comite_id));
 
         return response()->json(['data' => $this->sesion($accion->cerrarSesion($sesion))]);
+    }
+
+    private function autorizarComite(Request $request, string $permiso, Comite $comite): User
+    {
+        return $this->autorizarEnSucursal($request, $permiso, $comite->sucursal_id === null ? null : (int) $comite->sucursal_id);
     }
 
     /**

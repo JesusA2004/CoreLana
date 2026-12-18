@@ -1,0 +1,271 @@
+# =============================================================================
+# CoreLana — compose LOCAL/STAGING con la imagen de producción (docker/Dockerfile).
+#
+#   docker compose -f docker/docker-compose.yml build
+#   docker compose -f docker/docker-compose.yml up -d postgres redis minio mailpit
+#   docker compose -f docker/docker-compose.yml run --rm migrar          # paso ÚNICO de migraciones
+#   docker compose -f docker/docker-compose.yml up -d web colas scheduler outbox
+#   (o simplemente: scripts/docker.sh arrancar)
+#
+# Diferencias con el docker-compose.yml de la raíz (desarrollo con código montado, PgBouncer,
+# dos Redis y observabilidad): aquí la imagen es inmutable (sin bind mount del código), un solo
+# Redis y sin PgBouncer, para validar la imagen antes de producción.
+#
+# Secretos: SOLO placeholders "CAMBIAR_*". Para staging real usar un archivo docker/.env (no
+# versionado) o el gestor de secretos del orquestador. Nunca commitear valores reales.
+#
+# Conexión "reportes" (réplica de lectura):
+#   Los reportes masivos leen de la conexión `reportes` (config/database.php, DB_REPORTES_*).
+#   Aquí apunta al mismo primario con el rol de solo lectura `corelana_reportes`
+#   (default_transaction_read_only=on, statement_timeout=15min; ver infra/docker/postgres/initdb).
+#   Para probar con réplica física, descomentar el servicio `postgres-replica` y poner
+#   DB_REPORTES_HOST=postgres-replica. Las operaciones financieras SIEMPRE leen del primario.
+# =============================================================================
+name: corelana-staging
+
+x-entorno: &entorno
+  APP_NAME: CoreLana
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_KEY: ${APP_KEY:-base64:CAMBIAR_generar_con_php_artisan_key_generate=}
+  APP_URL: ${APP_URL:-http://localhost:8088}
+  APP_LOCALE: es
+  APP_FALLBACK_LOCALE: es
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: info
+  LOG_STDERR_FORMATTER: Monolog\Formatter\JsonFormatter
+  DB_CONNECTION: pgsql
+  DB_HOST: postgres
+  DB_PORT: "5432"
+  DB_DATABASE: corelana
+  DB_USERNAME: corelana
+  DB_PASSWORD: ${DB_PASSWORD:-CAMBIAR_app}
+  DB_SSLMODE: disable
+  DB_REPORTES_HOST: ${DB_REPORTES_HOST:-postgres}
+  DB_REPORTES_PORT: "5432"
+  DB_REPORTES_USERNAME: corelana_reportes
+  DB_REPORTES_PASSWORD: ${DB_REPORTES_PASSWORD:-CAMBIAR_reportes}
+  REDIS_CLIENT: phpredis
+  REDIS_HOST: redis
+  REDIS_COLAS_HOST: redis
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-CAMBIAR_redis}
+  REDIS_COLAS_PASSWORD: ${REDIS_PASSWORD:-CAMBIAR_redis}
+  CACHE_STORE: redis
+  SESSION_DRIVER: redis
+  SESSION_SECURE_COOKIE: "false"
+  QUEUE_CONNECTION: redis
+  CORELANA_REPORTES_CONEXION_COLA: redis-largos
+  FILESYSTEM_DISK: s3
+  AWS_ACCESS_KEY_ID: ${MINIO_USUARIO:-corelana_minio}
+  AWS_SECRET_ACCESS_KEY: ${MINIO_SECRETO:-CAMBIAR_minio_secreto}
+  AWS_DEFAULT_REGION: us-east-1
+  AWS_BUCKET: corelana
+  AWS_ENDPOINT: http://minio:9000
+  AWS_USE_PATH_STYLE_ENDPOINT: "true"
+  MAIL_MAILER: smtp
+  MAIL_HOST: mailpit
+  MAIL_PORT: "1025"
+  MAIL_FROM_ADDRESS: no-responder@corelana.example.invalid
+  PERSONAS_CLAVE_HASH: ${PERSONAS_CLAVE_HASH:-CAMBIAR_clave_hash_personas}
+  # Chrome dentro del contenedor sin privilegios de usuario de espacio de nombres.
+  BROWSERSHOT_SIN_SANDBOX: "true"
+  TRUSTED_PROXIES: 172.16.0.0/12
+
+x-app: &app
+  image: ${CORELANA_IMAGEN:-corelana/app:staging}
+  build:
+    context: ..
+    dockerfile: docker/Dockerfile
+  environment: &app-env
+    <<: *entorno
+  env_file:
+    - path: .env
+      required: false
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  networks: [corelana]
+
+services:
+  # --------------------------------------------------------------- aplicación
+  web:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: web
+      PHP_FPM_MAX_CHILDREN: "16"
+    ports:
+      - "${CORELANA_HTTP_PORT:-8088}:8080"
+    stop_grace_period: 90s
+
+  colas:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: colas
+      COLA_DOCUMENTOS_PROCESOS: "2"
+      COLA_REPORTES_PROCESOS: "1"
+    # >= timeout del job más largo (reportes 1800 s): docker stop no corta un reporte a la mitad.
+    stop_grace_period: 1830s
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  scheduler:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: scheduler
+    stop_grace_period: 120s
+
+  outbox:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: outbox
+    stop_grace_period: 30s
+
+  # Requiere laravel/reverb instalado (composer). Sin él, el contenedor sale con código 78.
+  reverb:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: reverb
+    ports:
+      - "${CORELANA_REVERB_PORT:-8089}:8081"
+    profiles: ["reverb"]
+
+  # Paso único de migraciones (despliegue). `docker compose run --rm migrar`.
+  migrar:
+    <<: *app
+    environment:
+      <<: *app-env
+      CORELANA_ROL: migrar
+      CORELANA_OMITIR_CACHE: "1"
+    restart: "no"
+    healthcheck:
+      disable: true
+    profiles: ["herramientas"]
+
+  # ------------------------------------------------------------------- datos
+  postgres:
+    image: ${POSTGIS_IMAGE:-postgis/postgis:18-3.6}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:-CAMBIAR_superusuario}
+      POSTGRES_DB: postgres
+      CORELANA_DB_PASSWORD: ${DB_PASSWORD:-CAMBIAR_app}
+      CORELANA_REPORTES_PASSWORD: ${DB_REPORTES_PASSWORD:-CAMBIAR_reportes}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ../infra/postgresql/postgresql.comun.conf:/etc/postgresql/postgresql.conf:ro
+      # Crea roles corelana / corelana_reportes (solo lectura) / corelana_monitor y extensiones.
+      - ../infra/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${CORELANA_PG_PORT:-55433}:5432"
+    shm_size: 512mb
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d corelana"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Réplica de lectura para la conexión "reportes" (opcional). Requiere en el primario
+  # wal_level=replica, un rol REPLICATION y pg_hba; ver infra/postgresql/replica.conf y
+  # docs/operacion/escalado.md. Mantener comentado si no se prueba replicación.
+  # postgres-replica:
+  #   image: ${POSTGIS_IMAGE:-postgis/postgis:18-3.6}
+  #   user: postgres
+  #   environment:
+  #     PGPASSWORD: ${REPLICACION_PASSWORD:-CAMBIAR_replicacion}
+  #   command: >
+  #     bash -c "if [ ! -s /var/lib/postgresql/18/docker/PG_VERSION ]; then
+  #       pg_basebackup -h postgres -U replicador -D /var/lib/postgresql/18/docker -R -X stream -C -S replica_reportes; fi;
+  #       exec postgres -D /var/lib/postgresql/18/docker -c hot_standby=on -c max_standby_streaming_delay=15min"
+  #   volumes: [pgdata-replica:/var/lib/postgresql]
+  #   depends_on: { postgres: { condition: service_healthy } }
+  #   networks: [corelana]
+
+  # Staging: un solo Redis con AOF y noeviction (colas). En producción separar caché y colas
+  # (ver docker-compose.yml de la raíz e infra/redis/*.conf).
+  redis:
+    image: redis:7.4-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction", "--requirepass", "${REDIS_PASSWORD:-CAMBIAR_redis}"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD:-CAMBIAR_redis}\" --no-auth-warning ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-CAMBIAR_redis}
+    restart: unless-stopped
+    networks: [corelana]
+
+  minio:
+    image: ${MINIO_IMAGE:-minio/minio:latest}   # fijar RELEASE.* antes de producción
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_USUARIO:-corelana_minio}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRETO:-CAMBIAR_minio_secreto}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:${CORELANA_MINIO_CONSOLA_PORT:-9011}:9001"
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    networks: [corelana]
+
+  # Crea el bucket privado (archivos bajo empresas/{uuid}/...). Idempotente.
+  minio-init:
+    image: ${MINIO_MC_IMAGE:-minio/mc:latest}
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        mc alias set local http://minio:9000 "$${MINIO_USER}" "$${MINIO_PASS}" &&
+        mc mb --ignore-existing local/corelana &&
+        mc anonymous set none local/corelana &&
+        mc version enable local/corelana
+    environment:
+      MINIO_USER: ${MINIO_USUARIO:-corelana_minio}
+      MINIO_PASS: ${MINIO_SECRETO:-CAMBIAR_minio_secreto}
+    restart: "no"
+    networks: [corelana]
+
+  mailpit:
+    image: ${MAILPIT_IMAGE:-axllent/mailpit:latest}
+    ports:
+      - "127.0.0.1:${CORELANA_MAILPIT_PORT:-8026}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8025/livez"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    restart: unless-stopped
+    networks: [corelana]
+
+networks:
+  corelana:
+    driver: bridge
+
+volumes:
+  pgdata:
+  # pgdata-replica:
+  redis-data:
+  minio-data:

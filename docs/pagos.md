@@ -30,7 +30,8 @@ Puntos de entrada:
     (`aplicado` → `aplicada`, `aplicado_con_observacion` → `aplicada_con_observacion`, `en_revision` → `en_revision`);
     referencias `pago_uuid, pago_folio, recibo_uuid, recibo_folio, folio_ticket`. Sin `pagos.pago.registrar_campo`
     la operación queda en revisión sin crear el pago. `folio_ticket` se registra como uso del folio del dispositivo
-    (`usos_folio_dispositivo`, por `operacion_uuid_cliente`) y en el historial del pago.
+    (`usos_folio_dispositivo`, por `operacion_uuid_cliente`), en la columna `pagos.folio_ticket` (con
+    `pagos.dispositivo_id`; también en la respuesta de la API del pago) y en el historial del pago.
   - Carga (detalle y tabla de resultados en [sincronizacion.md](sincronizacion.md#tipos-pago-y-desembolso_efectivo-para-desarrolladores-de-la-app)):
 
     ```json

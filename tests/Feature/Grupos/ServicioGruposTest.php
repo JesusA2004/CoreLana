@@ -15,6 +15,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Feature\Grupos\Soporte\EscenarioGrupos as E;
 
+require_once __DIR__.'/../Creditos/Soporte/apoyo.php';
+
 beforeEach(function () {
     $this->empresa = E::empresa();
     $this->servicio = app(ServicioGrupos::class);
@@ -134,6 +136,8 @@ it('una integrante con bloqueo vigente hace inelegible al grupo y no se admite c
 });
 
 it('recorre el ciclo de vida: iniciar, bloquear cambios, cerrar, reiniciar, cancelar y disolver', function () {
+    // Créditos reales: ciclos_grupo / participaciones_ciclo tienen FK compuesta a creditos.
+    [$creditoGrupal, $creditoIndividual] = creditosRealesEn($this, $this->empresa, 2);
     [$grupo, $personas] = E::grupoActivo(3);
 
     $ciclo1 = $this->servicio->iniciarCiclo($grupo, '2026-02-01');
@@ -151,8 +155,11 @@ it('recorre el ciclo de vida: iniciar, bloquear cambios, cerrar, reiniciar, canc
         ->toThrow(fn (ErrorGrupos $e) => expect($e->codigo)->toBe('grupos.ciclo_abierto'));
 
     $integranteId = IntegranteGrupo::query()->where('persona_id', $personas[0]->id)->value('id');
-    $this->servicio->asociarCreditos($ciclo1, 9001, [$integranteId => 9101]);
-    expect(ParticipacionCiclo::query()->where('integrante_grupo_id', $integranteId)->value('credito_id'))->toBe(9101);
+    expect(fn () => $this->servicio->asociarCreditos($ciclo1, 999999999))->toThrow(QueryException::class)
+        ->and(fn () => $this->servicio->asociarCreditos($ciclo1, null, [$integranteId => 999999999]))->toThrow(QueryException::class);
+    $this->servicio->asociarCreditos($ciclo1, $creditoGrupal, [$integranteId => $creditoIndividual]);
+    expect(ParticipacionCiclo::query()->where('integrante_grupo_id', $integranteId)->value('credito_id'))->toBe($creditoIndividual)
+        ->and($ciclo1->refresh()->credito_grupal_id)->toBe($creditoGrupal);
 
     $this->servicio->cerrarCiclo($ciclo1, '2026-06-01');
     expect($ciclo1->refresh()->estado)->toBe(EstadoCiclo::Cerrado);

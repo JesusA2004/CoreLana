@@ -33,6 +33,9 @@ final class ParticionesPuntosRastreo extends Command
             foreach ($particiones->depurar($retencion) as $nombre) {
                 $this->info("Partición eliminada por retención: {$nombre}");
             }
+
+            $borradas = $particiones->depurarUltimasPosiciones((int) ConfiguracionRutas::DEFECTOS['rutas.retencion.dias_ultima_posicion']);
+            $this->info("Últimas posiciones depuradas: {$borradas}");
         }
 
         return self::SUCCESS;

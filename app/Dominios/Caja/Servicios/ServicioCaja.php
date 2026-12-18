@@ -362,6 +362,28 @@ final class ServicioCaja
         return new SaldosSesion($efectivo, $porMedio, $porTipo, $movimientos, $ultimo);
     }
 
+    /**
+     * "Efectivo por aplicar" de la caja (ADR 0006): efectivo registrado en sus sesiones de
+     * continuidad vivas (abierta, en corte, pendiente de entrega) que aún no se entrega ni cierra.
+     * Misma fórmula que el saldo de efectivo de sesión (Σ entradas − Σ salidas en efectivo).
+     *
+     * @return array{monto: BigDecimal, sesiones: list<string>}
+     */
+    public function efectivoPorAplicar(Caja $caja): array
+    {
+        $fila = DB::selectOne(
+            "SELECT COALESCE(SUM(CASE WHEN m.naturaleza = 'entrada' THEN m.monto ELSE -m.monto END), 0)::text AS saldo,
+                    COALESCE(string_agg(DISTINCT s.uuid::text, ','), '') AS sesiones
+               FROM sesiones_caja s
+               LEFT JOIN movimientos_caja m ON m.empresa_id = s.empresa_id AND m.sesion_id = s.id AND m.medio = 'efectivo'
+              WHERE s.empresa_id = ? AND s.caja_id = ? AND s.es_continuidad = true AND s.estado IN ('abierta', 'en_corte', 'pendiente_entrega')",
+            [$caja->empresa_id, $caja->id]
+        );
+        $sesiones = (string) ($fila->sesiones ?? '');
+
+        return ['monto' => Decimal::monto((string) ($fila->saldo ?? '0')), 'sesiones' => $sesiones === '' ? [] : explode(',', $sesiones)];
+    }
+
     /** Sesión viva (abierta, en corte o pendiente de entrega) de una caja, si existe. */
     public function sesionViva(Caja $caja): ?SesionCaja
     {

@@ -1,4 +1,6 @@
-# Contexto de build de infra/docker/app/Dockerfile
+# Contexto de build (raíz del repo) de infra/docker/app/Dockerfile y docker/Dockerfile.
+# docker/ NO se excluye: docker/Dockerfile copia de ahí php/, nginx/, supervisor/ y bin/.
+# Nunca deben entrar secretos (.env*, llaves, respaldos) ni artefactos locales.
 .git
 .github
 .idea
@@ -27,3 +29,13 @@ docs
 dist
 *.log
 docker-compose*.yml
+.phpunit.cache
+.phpunit.result.cache
+storage/framework/testing
+storage/*.key
+*.sql
+*.dump
+*.pem
+*.key
+auth.json
+docker/.env

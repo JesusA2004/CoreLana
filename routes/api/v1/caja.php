@@ -29,6 +29,7 @@ Route::prefix('caja')->name('caja.')
         Route::put('cajas/{caja}/dispositivos', [CajasControlador::class, 'dispositivos'])->whereUuid('caja')->name('cajas.dispositivos');
         Route::post('cajas/{caja}/sesiones', [SesionesControlador::class, 'abrir'])->whereUuid('caja')->name('sesiones.abrir');
 
+        Route::get('cajas/{caja}/coordinadoras', [EntregasControlador::class, 'coordinadoras'])->whereUuid('caja')->name('cajas.coordinadoras');
         Route::get('cajas/{caja}/asignaciones', [AsignacionesControlador::class, 'index'])->whereUuid('caja')->name('asignaciones.index');
         Route::post('cajas/{caja}/asignaciones', [AsignacionesControlador::class, 'store'])->whereUuid('caja')->name('asignaciones.store');
         Route::post('asignaciones/{asignacion}/finalizar', [AsignacionesControlador::class, 'finalizar'])->whereUuid('asignacion')->name('asignaciones.finalizar');
@@ -49,6 +50,7 @@ Route::prefix('caja')->name('caja.')
 
         Route::get('denominaciones', [CajasControlador::class, 'denominaciones'])->name('denominaciones.index');
         Route::post('denominaciones/instalar-base', [CajasControlador::class, 'instalarDenominaciones'])->name('denominaciones.instalar');
+        Route::post('reglas-contables/instalar', [CajasControlador::class, 'instalarReglasContables'])->name('reglas_contables.instalar');
 
         Route::get('sesiones', [SesionesControlador::class, 'index'])->name('sesiones.index');
         Route::get('sesiones/{sesion}', [SesionesControlador::class, 'show'])->whereUuid('sesion')->name('sesiones.show');

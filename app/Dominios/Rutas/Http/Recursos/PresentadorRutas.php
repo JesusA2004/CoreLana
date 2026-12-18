@@ -107,7 +107,7 @@ final class PresentadorRutas
         }
 
         if (isset($ids['cajas'])) {
-            self::$encargadosCaja = DB::table('cajas')->whereIn('id', array_keys($ids['cajas']))->pluck('responsable_usuario_id', 'id')->all();
+            self::$encargadosCaja = ServicioRutas::encargadosCaja(array_map('intval', array_keys($ids['cajas'])));
         }
     }
 

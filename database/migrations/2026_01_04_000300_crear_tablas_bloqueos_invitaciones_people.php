@@ -88,12 +88,81 @@ return new class extends Migration
             $table->timestampTz('ultima_sincronizacion_en')->nullable();
             $table->jsonb('ultimo_resumen')->nullable();
             $table->text('ultimo_error')->nullable();
+            // ETag por consulta no sensible (catálogos, movimientos): If-None-Match ⇒ 304 sin cuerpo.
+            $table->jsonb('etags')->default(DB::raw("'{}'::jsonb"));
+            // meta.server_time de la primera página de cada catálogo (actualizado_desde de la siguiente corrida).
+            $table->jsonb('marcas_catalogos')->default(DB::raw("'{}'::jsonb"));
+            $table->date('movimientos_hasta')->nullable()->comment('Último día revisado en /movimientos/altas|bajas');
             $table->timestampsTz();
+        });
+
+        // ---- Catálogos espejo de People y mapeo de sucursales (revisado a mano, nunca adivinado) ----
+        Schema::create('sucursales_people', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->unsignedBigInteger('people_id')->comment('Id estable de la sucursal en People');
+            $table->unsignedBigInteger('people_empresa_id')->nullable();
+            $table->string('clave', 40)->nullable();
+            $table->string('nombre', 200);
+            $table->string('nombre_normalizado', 200)->nullable();
+            $table->boolean('activa')->default(true);
+            $table->boolean('eliminada')->default(false);
+            $table->timestampTz('actualizado_en_people')->nullable();
+            $table->unsignedBigInteger('sucursal_id')->nullable()->comment('Sucursal de CoreLana emparejada (configurable)');
+            $table->foreignId('mapeada_por')->nullable()->constrained('users')->nullOnDelete();
+            $table->timestampTz('mapeada_en')->nullable();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'people_id']);
+            $table->index(['empresa_id', 'sucursal_id']);
+            $table->foreign(['empresa_id', 'sucursal_id'])->references(['empresa_id', 'id'])->on('sucursales')->restrictOnDelete();
+        });
+
+        Schema::create('departamentos_people', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->unsignedBigInteger('people_id');
+            $table->string('nombre', 200);
+            $table->boolean('activo')->default(true);
+            $table->boolean('eliminado')->default(false);
+            $table->timestampTz('actualizado_en_people')->nullable();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'people_id']);
+        });
+
+        // Datos laborales de People por colaborador (lo que no es del modelo party): empresa, sucursal,
+        // departamento, clave NOI, tipo de contratación y, en bajas, forma de salida y causal.
+        Schema::create('colaboradores_people', function (Blueprint $table) {
+            $table->id();
+            $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
+            $table->foreignId('colaborador_id')->constrained('colaboradores')->cascadeOnDelete();
+            $table->unsignedBigInteger('people_id');
+            $table->string('clave_noi', 40)->nullable();
+            $table->string('tipo_contratacion', 40)->nullable();
+            $table->string('tipo_contratacion_etiqueta', 120)->nullable();
+            $table->unsignedBigInteger('people_empresa_id')->nullable();
+            $table->string('people_empresa_nombre', 200)->nullable();
+            $table->unsignedBigInteger('people_sucursal_id')->nullable();
+            $table->unsignedBigInteger('people_departamento_id')->nullable();
+            $table->string('departamento_nombre', 200)->nullable();
+            $table->string('forma_salida', 10)->nullable()->comment('RV, NR, RE, OT (People)');
+            $table->string('clasificacion_salida', 30)->nullable();
+            $table->string('causal', 200)->nullable();
+            $table->timestampTz('actualizado_en_people')->nullable();
+            $table->timestampsTz();
+
+            $table->unique(['empresa_id', 'colaborador_id']);
+            $table->unique(['empresa_id', 'people_id']);
+            $table->index(['empresa_id', 'people_sucursal_id']);
         });
     }
 
     public function down(): void
     {
+        Schema::dropIfExists('colaboradores_people');
+        Schema::dropIfExists('departamentos_people');
+        Schema::dropIfExists('sucursales_people');
         Schema::dropIfExists('integraciones_people');
         Schema::dropIfExists('invitaciones_registro');
         Schema::dropIfExists('bloqueos_personas');

@@ -32,3 +32,9 @@ Route::prefix('reestructuras')->name('reestructuras.')
         Route::get('solicitudes/{solicitud}/liquidacion', [C::class, 'liquidacion'])->whereUuid('solicitud')->name('solicitudes.liquidacion');
         Route::post('solicitudes/{solicitud}/convenio', [C::class, 'convenio'])->whereUuid('solicitud')->name('solicitudes.convenio');
     });
+
+// Alias en el recurso del crédito (lo consume la ficha del crédito en la UI): mismo árbol de
+// renovaciones/reestructuras (relaciones_creditos, propiedad de Reestructuras), permiso
+// reestructuras.relacion.ver en el ámbito del crédito.
+Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])
+    ->get('creditos/{credito}/relaciones', [C::class, 'arbol'])->whereUuid('credito')->name('creditos.relaciones');

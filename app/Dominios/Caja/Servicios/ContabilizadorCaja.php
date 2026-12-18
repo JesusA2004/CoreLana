@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Dominios\Caja\Servicios;
 
+use App\Dominios\Caja\Acciones\InstalarReglasContablesCaja;
 use App\Dominios\Caja\Modelos\Caja;
 use App\Dominios\Caja\Modelos\DiferenciaCaja;
 use App\Dominios\Caja\Modelos\EntregaEfectivo;
@@ -13,6 +14,7 @@ use App\Dominios\Contabilidad\Datos\DimensionesContables;
 use App\Dominios\Contabilidad\Datos\EventoContable;
 use App\Dominios\Contabilidad\Datos\TerceroContable;
 use App\Dominios\Contabilidad\Modelos\Poliza;
+use App\Dominios\Contabilidad\Modelos\ReglaContabilizacion;
 use App\Dominios\Contabilidad\Servicios\MotorContabilizacion;
 use App\Models\User;
 use Brick\Math\BigDecimal;
@@ -42,9 +44,11 @@ final class ContabilizadorCaja
         $bancaria = $movimiento->metadatos['cuenta_bancaria_uuid'] ?? null;
         if (is_string($bancaria) && $bancaria !== '') {
             $terceros['cuenta_bancaria'] = new TerceroContable('cuenta_bancaria', null, $bancaria);
+            // La contrapartida Bancos (1.1.02) exige auxiliar: la cuenta bancaria indicada en la operación.
+            $terceros['contrapartida'] = $terceros['cuenta_bancaria'];
         }
 
-        return $this->motor->contabilizar(new EventoContable(
+        return $this->contabilizar(new EventoContable(
             empresaId: $movimiento->empresa_id,
             tipo: $evento,
             uuidOrigen: $movimiento->uuid,
@@ -74,7 +78,7 @@ final class ContabilizadorCaja
 
     public function diferencia(DiferenciaCaja $diferencia, Caja $caja, User $responsable, CarbonImmutable $fecha, ?int $usuarioId): Poliza
     {
-        return $this->motor->contabilizar(new EventoContable(
+        return $this->contabilizar(new EventoContable(
             empresaId: $diferencia->empresa_id,
             tipo: 'caja.diferencia',
             uuidOrigen: $diferencia->uuid,
@@ -94,7 +98,7 @@ final class ContabilizadorCaja
 
     public function transferencia(TransferenciaCaja $transferencia, Caja $origen, Caja $destino, CarbonImmutable $fecha, ?int $usuarioId): Poliza
     {
-        return $this->motor->contabilizar(new EventoContable(
+        return $this->contabilizar(new EventoContable(
             empresaId: $transferencia->empresa_id,
             tipo: 'caja.transferencia',
             uuidOrigen: $transferencia->uuid,
@@ -118,7 +122,7 @@ final class ContabilizadorCaja
     /** Entrega recibida: cargo a la cuenta de la bóveda, abono a la de la caja que entrega. */
     public function entrega(EntregaEfectivo $entrega, Caja $caja, Caja $boveda, BigDecimal $monto, CarbonImmutable $fecha, ?int $usuarioId): Poliza
     {
-        return $this->motor->contabilizar(new EventoContable(
+        return $this->contabilizar(new EventoContable(
             empresaId: $entrega->empresa_id,
             tipo: 'caja.entrega_efectivo',
             uuidOrigen: $entrega->uuid,
@@ -137,6 +141,20 @@ final class ContabilizadorCaja
             concepto: "Entrega de efectivo {$entrega->folio}: {$caja->codigo} → {$boveda->codigo}",
             usuarioId: $usuarioId,
         ));
+    }
+
+    /**
+     * ADR 0006: una entrega, ingreso o depósito de caja nunca se detiene porque la empresa no instaló las
+     * reglas plantilla de Caja: si faltan, se instalan (idempotente, auditado) antes de contabilizar.
+     */
+    private function contabilizar(EventoContable $evento): Poliza
+    {
+        if (isset(InstalarReglasContablesCaja::REGLAS[$evento->tipo])
+            && ! ReglaContabilizacion::query()->where('evento', $evento->tipo)->whereNull('producto_id')->whereNull('version_producto_id')->exists()) {
+            app(InstalarReglasContablesCaja::class)->ejecutar();
+        }
+
+        return $this->motor->contabilizar($evento);
     }
 
     private static function terceroCaja(Caja $caja): TerceroContable

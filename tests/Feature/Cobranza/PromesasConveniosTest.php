@@ -2,6 +2,7 @@
 
 use App\Dominios\Cobranza\Datos\DatosPromesa;
 use App\Dominios\Cobranza\Escuchas\EvaluarCumplimientoPorPago;
+use App\Dominios\Cobranza\Http\Recursos\PresentadorCobranza;
 use App\Dominios\Cobranza\Modelos\ConvenioPago;
 use App\Dominios\Cobranza\Modelos\PromesaPago;
 use App\Dominios\Cobranza\Servicios\EvaluadorCumplimiento;
@@ -96,8 +97,14 @@ it('convenio: alta, segregación al autorizar, PDF, cumplimiento acumulado y rup
     ])->assertCreated()
         ->assertJsonPath('data.estado', 'pendiente_autorizacion')
         ->assertJsonPath('data.monto_total', '800.00')
-        ->assertJsonPath('data.folio', 'CNV-000001');
+        ->assertJsonPath('data.folio', 'CNV-000001')
+        ->assertJsonPath('data.numero_contrato', $x->numero_contrato);
     $uuid = $r->json('data.uuid');
+    // Nombre del titular enmascarado: nombre de pila + iniciales de apellidos.
+    $nombre = (string) DB::table('personas')->where('id', $x->persona_id)->value('nombre_completo');
+    expect($r->json('data.cliente_nombre'))->toBe(PresentadorCobranza::nombreEnmascarado($nombre))
+        ->and($r->json('data.cliente_nombre'))->not->toBe($nombre)
+        ->and(PresentadorCobranza::nombreEnmascarado('Juan Pérez García'))->toBe('Juan P. G.');
 
     // Nadie autoriza lo propio; un segundo convenio sobre el mismo crédito no procede.
     $this->postJson("/api/v1/cobranza/convenios/{$uuid}/autorizar")->assertForbidden();

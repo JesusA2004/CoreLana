@@ -44,12 +44,38 @@ Personal (`PUT /preferencias`) o de la empresa (`comunicaciones.silencio.inicio/
 del silencio y el job se encola con ese retraso; la bandeja es inmediata. `seguridad` y `alerta_operativa` no esperan.
 
 ## Canales y proveedores
-- **Push (`CanalPush`)**: FCM HTTP v1 sin SDK. JWT RS256 firmado con openssl (`iss`=client_email,
-  `scope`=firebase.messaging, `aud`=`https://oauth2.googleapis.com/token` — fijo, se ignora el `token_uri`
-  del JSON para evitar SSRF —, `exp`=iat+3600) → access token cacheado cifrado por empresa (~55 min).
-  Un mensaje por token activo de las apps del tipo de usuario (cliente → `cliente`; interno → `gestor`,
-  `ejecutivo`, `supervisor`); APNs vía FCM (`apns-priority`). `UNREGISTERED`, `SENDER_ID_MISMATCH`, 404 o
-  token inválido → token desactivado; 429/5xx/401 → reintento con espera 30 s, 2 min, 10 min, 30 min, 1 h (máx. 5).
+- **Push (`CanalPush` + `ClienteFcm`)**: FCM HTTP v1 sin SDK.
+  - Autenticación: JWT RS256 firmado con openssl (`iss`=client_email, `scope`=firebase.messaging). `aud` es fijo,
+    `https://oauth2.googleapis.com/token`, y el `token_uri` del JSON se ignora (evita SSRF). El access token se
+    cachea cifrado por empresa durante `min(comunicaciones.fcm.minutos_cache_token = 50 min, expires_in − 5 min)`.
+  - Cuenta de servicio: primero la de la empresa (`PUT /comunicaciones/configuracion/fcm`). Si no hay, la de plataforma
+    (`FCM_HABILITADO=true`, `FCM_CREDENCIALES_RUTA`, fuera del repositorio; `FCM_PROJECT_ID` la sobrescribe).
+  - Mensaje: `notification` (título y cuerpo) más `data`, que lleva solo ids en texto: `notificacion_uuid`,
+    `pantalla`, `*_uuid`, `destino` y `enlace`.
+  - Android: `priority` high (alta/crítica) o normal, y `notification.channel_id` = `FCM_CANAL_ANDROID` (`avisos`).
+    La app debe crear ese canal.
+  - iOS: bloque `apns` (`apns-priority` 10/5). Web: bloque `webpush` (`Urgency`, `fcm_options.link` = `/notificaciones?abrir=`).
+  - Destinatarios: un mensaje por token activo de las apps del tipo de usuario (cliente → app `cliente`;
+    interno → `gestor`, `ejecutivo` y `supervisor`).
+  - Errores: `UNREGISTERED`, `SENDER_ID_MISMATCH`, 404 o token inválido desactivan el token. Con 429, 5xx o 401 se
+    reintenta: **3 intentos** con espera 15 s, 60 s y 240 s (`comunicaciones.push.max_intentos|esperas_segundos`).
+    El envío guarda `id_externo` (message name), `intentos`, `ultimo_intento_en` y `codigo_error`
+    (errorCode o status de Google).
+  - En pruebas: `Http::fake` + `preventStrayRequests`. Nunca se llama a Google.
+- **Enlaces profundos (`ResolutorDestinoApp`)**: `pantalla` + ids → `{destino, ruta, enlace}` por app
+  (`APP_GESTOR_ESQUEMA`=`corelana-gestor`, `APP_CLIENTE_ESQUEMA`=`corelana-cliente`).
+  - Gestor: `pago`, `recibo`, `credito`, `alerta_ruta`/`alerta_cobranza` → `alertas/{uuid}`, `revision`/`caso_revision`,
+    `ruta_dia` → `ruta/hoy`, `cobertura`, `cartera`, `promesa` y `entrega_caja`.
+  - Cliente: `pago`, `recibo` y `credito`.
+  - Una pantalla desconocida, una que no existe en esa app o un id inseguro llevan a la `bandeja`.
+    El recurso de notificaciones incluye `destino` y `enlace`.
+- **Registro de las apps**: `POST /api/v1/dispositivos/push {fcm_token, plataforma: android|ios|web,
+  identificador_dispositivo?, version_app?, app?}` (30/min).
+  - La app se deduce del tipo de usuario (cliente → `cliente`; si no, `gestor`).
+  - Un token nuevo del mismo `identificador_dispositivo` y app desactiva los anteriores (`rotacion`).
+  - `DELETE /api/v1/dispositivos/push {fcm_token | identificador_dispositivo}` al cerrar sesión responde 204 y es
+    idempotente.
+  - La ruta anterior `comunicaciones/dispositivos-push` sigue disponible.
 - **Correo (`CanalCorreo`)**: Mailable `CorreoNotificacion`, vistas `resources/views/correos/*` (tablas + estilos
   en línea, sin CDN, marca petróleo/teal). El texto de la plantilla y los datos se **escapan completos**
   (htmlspecialchars + nl2br). Destino: contacto `correo` vigente de la persona (cifrado) o `users.email`.
@@ -104,6 +130,17 @@ productoUuid, grupoUuid, segmento, referenciaPago, clabeEnmascarada, bancoDeposi
 | `rutas.alerta_cerrada` | aviso de cierre a los mismos | misma carga (`cerrada_en?`) |
 | `personas.cliente_registrado_en_app` | bienvenida bandeja + push + correo | `usuario_id`, `persona_uuid`, `cliente_uuid` |
 | `pagos.pago_aplicado` | recibo correo + push + bandeja (transaccional) | `pago_uuid`, `credito_uuid`, `monto` ("1250.00"), `fecha` (Y-m-d), `cliente_persona_id` (o `cliente_persona_uuid`), `credito_folio?`, `folio_recibo?`, `recibo_uuid?`. Sin persona en la empresa → no hace nada. |
+
+| `rutas.gestor_asignado` | push + bandeja «Nueva ruta asignada» al gestor (`gestor_ruta_asignada`, pantalla `ruta_dia`) | `ruta_uuid, ruta_clave, rol, gestor_uuid` |
+| `rutas.cobertura_autorizada` | al volante: «Cobertura de ruta autorizada» (`cobertura`) | `cobertura_uuid, ruta_uuid, gestor_volante_uuid, desde, hasta` |
+| `rutas.rotacion_ejecutada` | a cada `gestor_entrante_uuid`: nueva ruta | `movimientos[]` |
+| `creditos.cartera_traspasada` | al gestor destino: «Cartera traspasada» (`cartera`) | `traspaso_uuid, folio, destino_usuario_id, procesados` |
+| `cobranza.recordatorio_promesa` | al gestor titular del crédito, **solo si vence hoy** en la zona de la empresa (`promesa`) | `promesa_uuid, credito_uuid, monto, fecha_compromiso` |
+| `sincronizacion.revision_resuelta` | al gestor: «Operación revisada» (`revision`) | `operacion_uuid, tipo, gestor_uuid` |
+| `caja.entrega_pendiente` | prioridad alta a `destinatarios[]`: «Entrega de efectivo pendiente» (`entrega_caja`) | `entrega, caja, monto, minutos, destinatarios[]` |
+
+Los avisos al gestor (`NotificarOperacionGestor`) van por push y bandeja con la clave idempotente
+`tipo:uuid:usuario`. Un evento repetido no duplica la notificación.
 
 Los consumidores se descubren con `handle(EventoOutbox $evento)` y filtran por `tipo`.
 **Pendiente de Núcleo**: `PublicarEventoOutbox` despacha el evento por su nombre (`Event::dispatch($tipo, [$evento])`);

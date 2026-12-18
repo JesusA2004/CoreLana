@@ -12,8 +12,9 @@ use Illuminate\Support\Facades\Route;
 */
 
 Route::prefix('autenticacion')->name('autenticacion.')->group(function () {
-    // Límite global por IP además del límite por correo+IP del controlador.
-    Route::post('token', [ControladorTokens::class, 'emitir'])->middleware('throttle:20,1')->name('token.emitir');
+    // 5/min por correo+IP y 20/min por IP (limitador `login-api`, FortifyServiceProvider); el bloqueo
+    // temporal por cuenta lo aplica el controlador. docs/seguridad.md, "Inicio de sesión".
+    Route::post('token', [ControladorTokens::class, 'emitir'])->middleware('throttle:login-api')->name('token.emitir');
 
     Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])->group(function () {
         Route::delete('token', [ControladorTokens::class, 'cerrar'])->name('token.cerrar');

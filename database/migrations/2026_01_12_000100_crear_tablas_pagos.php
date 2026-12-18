@@ -121,6 +121,7 @@ return new class extends Migration
             $table->string('canal', 20)->comment('caja_sucursal, campo, banco, conciliacion, app, nomina');
             $table->uuid('origen_offline_uuid')->nullable()->comment('uuid de la operación offline (Sincronización)');
             $table->unsignedBigInteger('dispositivo_id')->nullable();
+            $table->string('folio_ticket', 80)->nullable()->comment('Folio del ticket impreso en campo (bloque del dispositivo; uso en usos_folio_dispositivo)');
             $table->foreignId('caja_id')->nullable()->constrained('cajas')->restrictOnDelete();
             $table->foreignId('sesion_caja_id')->nullable()->constrained('sesiones_caja')->restrictOnDelete();
             $table->foreignId('movimiento_caja_id')->nullable()->constrained('movimientos_caja')->restrictOnDelete();

@@ -34,6 +34,7 @@ use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Dinero\Decimal;
 use App\Nucleo\Folios\Folios;
 use App\Nucleo\Outbox\Outbox;
+use App\Nucleo\Seguridad\AmbitoOperacion;
 use App\Nucleo\Seguridad\Autorizador;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
@@ -86,6 +87,10 @@ final class ServicioSolicitudesDesembolso
             }
             if ($solicitud->estado !== EstadoSolicitud::ListaParaDesembolso) {
                 throw new ErrorDesembolso('solicitud_no_lista', 'La solicitud de crédito no está lista para desembolso (control de proceso).', ['estado' => $solicitud->estado->value], 409);
+            }
+            if ($actor !== null) {
+                // Ámbito de la sucursal de la solicitud (el chequeo previo es solo de empresa).
+                $this->autorizador->verificar($actor, Permisos::SOLICITUD_CREAR, new AmbitoOperacion($solicitud->empresa_id, sucursalId: $solicitud->sucursal_id, nodoId: $solicitud->nodo_id));
             }
             /** @var Credito|null $credito */
             $credito = Credito::query()->where('solicitud_credito_id', $solicitud->id)->first();
@@ -140,7 +145,11 @@ final class ServicioSolicitudesDesembolso
                 $this->insertarDescuento($s, $d['tipo'], $d['codigo'], $d['descripcion'], $d['monto'], $d['iva'], $d['cuenta'], 'producto', $actor?->id);
             }
             // Renovación/refinanciamiento/unificación aplicada en Reestructuras antes del alta: sus liquidaciones.
-            $this->agregarLiquidacionesReestructura($s, $credito, $actor?->id);
+            $agregadas = $this->agregarLiquidacionesReestructura($s, $credito, $actor?->id);
+            // Renovación tramitada en Originación con la política `renovacion_liquidar_con_nuevo` (G21).
+            if ($agregadas === 0) {
+                $this->agregarLiquidacionPorPolitica($s, $credito, $actor?->id);
+            }
             HistorialEstadoSolicitudDesembolso::query()->create([
                 'solicitud_desembolso_id' => $s->id, 'evento' => 'transicion', 'estado_anterior' => null,
                 'estado_nuevo' => EstadoSolicitudDesembolso::Pendiente->value, 'motivo' => 'Alta ('.$origen.')', 'usuario_id' => $actor?->id,
@@ -207,6 +216,49 @@ final class ServicioSolicitudesDesembolso
         }
         if ($n > 0) {
             $this->recalcularTotales($s);
+        }
+
+        return $n;
+    }
+
+    /**
+     * Renovación/refinanciamiento originado en Originación (sin solicitud de Reestructuras): si la versión del
+     * producto tiene `renovacion_liquidar_con_nuevo`, el desembolso del crédito nuevo liquida sola la deuda de
+     * los créditos ACTIVOS de la misma persona y el mismo producto, cotizada a la fecha programada.
+     * Si la liquidación no cabe en el monto o el anterior ya se liquida en otra solicitud viva, no se agrega y
+     * queda una observación para que tesorería lo resuelva (nunca se pierde ni se bloquea el alta).
+     * Requiere transacción y la solicitud recién creada. Devuelve cuántos agregó.
+     */
+    private function agregarLiquidacionPorPolitica(SolicitudDesembolso $s, Credito $credito, ?int $usuarioId): int
+    {
+        if (! in_array($s->origen_credito, ['renovacion', 'refinanciamiento'], true)) {
+            return 0;
+        }
+        $liquidar = (bool) DB::table('politicas_producto')->where('version_producto_id', $credito->version_producto_id)->value('renovacion_liquidar_con_nuevo');
+        if (! $liquidar) {
+            return 0;
+        }
+        $anteriores = Credito::query()->where('persona_id', $credito->persona_id)->where('producto_crediticio_id', $credito->producto_crediticio_id)
+            ->whereKeyNot($credito->id)->whereIn('estado', EstadoCredito::activos())
+            ->orderBy('id')->get();
+        $n = 0;
+        foreach ($anteriores as $anterior) {
+            try {
+                DB::transaction(function () use ($s, $anterior, $usuarioId): void {
+                    $anterior = $this->creditoALiquidar($s, $anterior->uuid);
+                    $cotizacion = $this->creditos->cotizarLiquidacion($anterior->uuid, $s->fecha_programada);
+                    $monto = Decimal::monto((string) $cotizacion['total']);
+                    if (! $monto->isPositive()) {
+                        return;
+                    }
+                    $this->insertarDescuento($s, TipoDescuento::LiquidacionCredito, 'LIQ-'.$anterior->numero_contrato, mb_substr('Liquidación del crédito '.$anterior->numero_contrato.' (renovación)', 0, 250), $monto, Decimal::cero(), $this->calculadora->cuentaDeConcepto('liquidacion_credito'), 'renovacion', $usuarioId, $anterior->id, $s->fecha_programada);
+                    $this->recalcularTotales($s);
+                });
+                $n++;
+            } catch (ErrorDesembolso $e) {
+                $s->refresh();
+                $this->bitacora->evento($s, 'observacion', 'liquidacion_renovacion_no_incorporada', 'No se agregó la liquidación del crédito '.$anterior->numero_contrato.': '.$e->getMessage(), $usuarioId, ['motivo' => $e->motivo]);
+            }
         }
 
         return $n;

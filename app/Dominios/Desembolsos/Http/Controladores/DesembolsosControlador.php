@@ -15,6 +15,7 @@ use App\Dominios\Desembolsos\Servicios\GeneradorDocumentosDesembolso;
 use App\Dominios\Desembolsos\Servicios\ServicioDesembolsoCampo;
 use App\Dominios\Reportes\Enums\FormatoReporte;
 use App\Dominios\Reportes\Servicios\ServicioSolicitudesReporte;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Documentos\DocumentoGenerado;
 use App\Nucleo\Seguridad\AmbitoOperacion;
 use Illuminate\Database\Eloquent\Builder;
@@ -88,10 +89,7 @@ final class DesembolsosControlador extends ControladorDesembolsos
             ->when($f['estado'] ?? null, fn (Builder $q, $v) => $q->where('estado', $v))
             ->orderByDesc('id')->cursorPaginate((int) ($f['por_pagina'] ?? 25));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (RecepcionDesembolsoCampo $r) => PresentadorDesembolsos::recepcion($r))->all(),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, collect($pagina->items())->map(fn (RecepcionDesembolsoCampo $r) => PresentadorDesembolsos::recepcion($r))->all()));
     }
 
     /** Solicita a Reportes (cola `reportes`) la exportación compatible Lendus de Colocación. */

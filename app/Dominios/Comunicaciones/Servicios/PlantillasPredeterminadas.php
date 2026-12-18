@@ -25,6 +25,19 @@ final class PlantillasPredeterminadas
 
     public const RECORDATORIO_PAGO = 'recordatorio_pago';
 
+    // Avisos operativos a la app del GESTOR (NotificarOperacionGestor).
+    public const RUTA_ASIGNADA = 'gestor_ruta_asignada';
+
+    public const COBERTURA_ASIGNADA = 'gestor_cobertura_asignada';
+
+    public const CARTERA_TRASPASADA = 'gestor_cartera_traspasada';
+
+    public const PROMESA_VENCE_HOY = 'gestor_promesa_vence_hoy';
+
+    public const REVISION_RESUELTA = 'gestor_revision_resuelta';
+
+    public const ENTREGA_CAJA_PENDIENTE = 'gestor_entrega_caja_pendiente';
+
     /**
      * @return array<string, array{categoria: CategoriaNotificacion, canales: array<string, array{asunto: string|null, cuerpo: string}>}>
      */
@@ -75,6 +88,48 @@ final class PlantillasPredeterminadas
                     'in_app' => ['asunto' => 'Recordatorio de pago', 'cuerpo' => 'Tu cuota {{cuota.numero}} de {{cuota.monto}} del crédito {{credito.folio}} vence el {{cuota.fecha}}. Referencia: {{referencia_pago}}.'],
                     'sms' => ['asunto' => null, 'cuerpo' => '{{empresa.nombre}}: tu cuota de {{cuota.monto}} vence el {{cuota.fecha}}. Ref {{referencia_pago}}.'],
                     'email' => ['asunto' => 'Recordatorio de pago — crédito {{credito.folio}}', 'cuerpo' => "Hola {{cliente.nombre}}:\n\nTe recordamos que tu cuota {{cuota.numero}} por {{cuota.monto}} del crédito {{credito.folio}} vence el {{cuota.fecha}}.\n\nPuedes depositar en {{cuenta_deposito.banco}}, CLABE {{cuenta_deposito.clabe_enmascarada}}, con la referencia {{referencia_pago}}.\n\nSi ya realizaste tu pago, por favor ignora este mensaje."],
+                ],
+            ],
+            self::RUTA_ASIGNADA => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Nueva ruta asignada', 'cuerpo' => 'Te asignaron la ruta {{ruta.clave}} como {{ruta.rol}}. Descarga tu ruta antes de salir.'],
+                    'in_app' => ['asunto' => 'Nueva ruta asignada', 'cuerpo' => 'Te asignaron la ruta {{ruta.clave}} como {{ruta.rol}}. Sincroniza la app para descargar su cartera.'],
+                ],
+            ],
+            self::COBERTURA_ASIGNADA => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Cobertura de ruta autorizada', 'cuerpo' => 'Cubrirás la ruta {{ruta.clave}} desde {{cobertura.desde}}.'],
+                    'in_app' => ['asunto' => 'Cobertura de ruta autorizada', 'cuerpo' => 'Cubrirás la ruta {{ruta.clave}} del {{cobertura.desde}} al {{cobertura.hasta}}. Lo que cobres entra a tu caja.'],
+                ],
+            ],
+            self::CARTERA_TRASPASADA => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Cartera traspasada', 'cuerpo' => 'Se agregaron {{cartera.creditos}} créditos a tu cartera. Sincroniza la app.'],
+                    'in_app' => ['asunto' => 'Cartera traspasada', 'cuerpo' => 'Se agregaron {{cartera.creditos}} créditos a tu cartera (traspaso {{cartera.folio}}). Sincroniza la app para verlos.'],
+                ],
+            ],
+            self::PROMESA_VENCE_HOY => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Promesa de pago vence hoy', 'cuerpo' => 'Hoy vence una promesa de {{promesa.monto}} del crédito {{credito.folio}}.'],
+                    'in_app' => ['asunto' => 'Promesa de pago vence hoy', 'cuerpo' => 'La promesa de pago de {{promesa.monto}} del crédito {{credito.folio}} vence hoy ({{promesa.fecha}}).'],
+                ],
+            ],
+            self::REVISION_RESUELTA => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Operación revisada', 'cuerpo' => 'Tu supervisor resolvió la revisión de una operación de {{revision.tipo}}.'],
+                    'in_app' => ['asunto' => 'Operación revisada', 'cuerpo' => 'Tu supervisor resolvió la revisión de una operación de {{revision.tipo}} capturada en campo. Consulta el detalle.'],
+                ],
+            ],
+            self::ENTREGA_CAJA_PENDIENTE => [
+                'categoria' => CategoriaNotificacion::AlertaOperativa,
+                'canales' => [
+                    'push' => ['asunto' => 'Entrega de efectivo pendiente', 'cuerpo' => 'Una entrega de {{caja.monto}} lleva {{caja.minutos}} min sin recibirse.'],
+                    'in_app' => ['asunto' => 'Entrega de efectivo pendiente', 'cuerpo' => 'La entrega de efectivo de {{caja.monto}} lleva {{caja.minutos}} minutos sin recibirse. Confirma la recepción con tu coordinadora.'],
                 ],
             ],
         ];

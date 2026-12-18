@@ -50,9 +50,48 @@ Dueño: dominio **Seguridad** (`app/Dominios/Seguridad`, migraciones `2026_01_03
 - Bloquear o revocar un dispositivo borra sus tokens. Bloquear un usuario (`BloquearUsuario`) borra todos sus tokens
   y sesiones web en toda la plataforma. La baja de colaborador usa `DarDeBajaUsuario` (ver abajo).
 - `ProveedorSeguridad` registra `Sanctum::authenticateAccessTokensUsing`: un token de un usuario bloqueado o dado de
-  baja se rechaza (401) aunque siguiera en la base (falla cerrado). Fortify: la escucha `DenegarAccesoUsuarioBloqueado`
-  (evento `Validated`) niega el inicio de sesión web y audita `seguridad.autenticacion.denegada`.
-- Límite de intentos de inicio de sesión: 5 por minuto por correo e IP, además de 20 por minuto por IP en la ruta.
+  baja se rechaza (401) aunque siguiera en la base (falla cerrado). El inicio de sesión de una cuenta bloqueada o dada
+  de baja se niega con el mensaje genérico (ver "Inicio de sesión") y se audita `seguridad.autenticacion.denegada`;
+  la escucha `DenegarAccesoUsuarioBloqueado` (evento `Validated`) cubre además cualquier `Auth::attempt` del guard web.
+
+## Inicio de sesión
+
+Web (Fortify, `POST /login`, campos `email`, `password`, `remember`) y apps (`POST /api/v1/autenticacion/token`,
+campos `correo`, `contrasena`) comparten `App\Dominios\Seguridad\Servicios\GuardiaInicioSesion`. Capas, de la más
+barata a la más cara (al entrar, `RespuestaInicioSesion` regresa a la ruta que se intentaba abrir —`url.intended`,
+solo rutas locales, nunca `/login` ni `/api`— o a `fortify.home`; en JSON: `{"data": {"redireccion": "/...", "dos_pasos": false}}`):
+
+1. **Validación de forma sin base de datos ni hash** (`GuardiaInicioSesion::reglas()`, en `SolicitudInicioSesionWeb`
+   —enlazada en lugar del `LoginRequest` de Fortify— y `SolicitudEmitirToken`): correo `bail|required|string|max:254|email:rfc`
+   (sin DNS), contraseña `bail|required|string|min:8|max:128` (una contraseña enorme nunca llega a bcrypt). Arreglos u
+   otros tipos se rechazan. El correo se recorta y se pasa a minúsculas. Mensajes en `lang/es/validation.php`.
+2. **Campo trampa** `sitio_web` (solo formulario web, oculto para personas): si llega con valor → 422 con el mismo
+   mensaje genérico, sin consultar usuarios; solo se registra en el log (`seguridad.autenticacion.trampa`, hash de IP).
+   Si el campo no viene, no pasa nada. En recuperación de contraseña responde la misma confirmación genérica sin enviar.
+3. **Límites por ruta** (limitadores `login`, `login-api`, `recuperar-contrasena` en `FortifyServiceProvider`):
+   5 por minuto por correo+IP y 20 por minuto por IP. Un acceso correcto reinicia el contador por correo+IP. 429 con
+   `Retry-After` y mensaje en español ("Hiciste demasiados intentos. Espera N segundos/minutos…"); el formulario web
+   (Inertia) regresa con el aviso en el campo `email` y la misma cabecera.
+4. **Bloqueo temporal por cuenta** (por hash del correo, exista o no la cuenta, en caché): 10 fallos en 15 minutos
+   bloquean 15 minutos; cada bloqueo dentro de las 24 h siguientes duplica la espera (30, 60… tope 24 h). Mientras
+   dura, se responde 429 antes de consultar usuarios, aun con la contraseña correcta. Se audita
+   `seguridad.autenticacion.cuenta_bloqueada_temporalmente` (hash del correo, canal, segundos, nivel) y, si la cuenta
+   existe, se avisa en la bandeja (categoría `seguridad`) a los `administrador_empresa` de sus empresas.
+5. **Verificación**: consulta Eloquent con parámetros enlazados; si el correo no existe se hace `Hash::check` contra
+   un hash ficticio del mismo costo (tiempo parecido). Correo inexistente, contraseña equivocada y cuenta bloqueada o
+   dada de baja responden **exactamente igual**: web 422 `"Correo o contraseña incorrectos."` en `email`; API 401
+   `credenciales_invalidas`. Cada fallo audita `seguridad.autenticacion.fallida` (solo hash del correo, nunca la
+   contraseña). El guard web conserva además la caja de tiempo de Fortify (`auth.timebox_duration`).
+
+**Recuperación de contraseña** (`POST /forgot-password`, `POST /reset-password`): las rutas se redeclaran en
+`routes/dominios/seguridad.php` con el limitador `recuperar-contrasena`; `SolicitudRecuperarContrasena` valida el
+correo igual que el login; `RespuestaRecuperacionGenerica` responde siempre "Si el correo está registrado, te enviamos
+un enlace…" (exista o no el correo, o aunque el broker lo limite). Pendiente: el correo de recuperación se envía en
+línea; encolarlo igualaría también el tiempo de respuesta.
+
+**Inyección SQL**: todas las consultas de autenticación usan Eloquent/Query Builder con parámetros enlazados. Las
+interpolaciones en SQL crudo del resto de `app/` (geocercas, particiones, reportes de gastos/cortes, documentos de
+pago) usan solo constantes del código o listas blancas, nunca datos del usuario.
 
 ## Módulo de sesiones
 
@@ -113,6 +152,10 @@ Evento outbox `seguridad.usuario_dado_de_baja` (empresa del contexto), carga: `u
 roles ni sesiones; hay que asignar de nuevo. Una reactivación del colaborador en Personas no devuelve accesos.
 `DesbloquearUsuario` rechaza a un usuario dado de baja (409 `usuario_dado_de_baja`).
 
+**Sin autoeliminación de cuentas**: `DELETE /settings/profile` responde 403 ("pide a tu administrador que te dé de
+baja"). Una cuenta del personal solo se da de baja por `DarDeBajaUsuario` (revoca cajas, dispositivos, tokens y deja la
+cartera pendiente de traspaso, auditado).
+
 ## Administración de seguridad (API)
 
 `/api/v1/seguridad`: `permisos`, `roles` (CRUD), `usuarios/{uuid}/roles` (asignar/retirar), `asignaciones` (CRUD),
@@ -121,6 +164,11 @@ roles ni sesiones; hay que asignar de nuevo. Una reactivación del colaborador e
 `administrador_empresa` solo lo modifica un superadministrador (`rol_protegido`), los roles base no se eliminan
 (`rol_base`) ni los roles en uso (`rol_en_uso`), y no se puede quitar al último administrador (`ultimo_administrador`).
 El consumidor `AsignarRolClienteRegistrado` (`personas.cliente_registrado_en_app`) asigna el rol `cliente`.
+
+**Directorio** `GET /api/v1/seguridad/usuarios` (`seguridad.usuario.ver`): usuarios no bloqueados con asignación vigente
+en la empresa **dentro del alcance del actor**; filtros `q` (nombre), `permiso` (el rol de la asignación lo otorga),
+`rol`, `sucursal` (uuid; incluye asignaciones de empresa/zona/región que la cubren). Devuelve `uuid`, `nombre`,
+`roles`, `sucursales[{uuid,nombre}]`, `alcance_empresa`; nunca correo ni id interno. Paginación por cursor estándar.
 
 ## Auditoría
 

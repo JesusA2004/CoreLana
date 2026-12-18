@@ -167,3 +167,19 @@ Clases ADITIVAS (no cambian el comportamiento de `ServicioCredito`): `Servicios/
 - Contabilidad: evento `reestructura.capitalizada` con conceptos `interes`, `iva_interes`, `moratorio`, `iva_moratorio` (sufijo `_vencido` en cartera vencida). Reestructuras instala la regla. Outbox `creditos.credito_reestructurado`.
 
 **`castigar(DatosCastigo): array`**: requiere estado `vencido` (`creditos.castigo_requiere_cartera_vencida`). Asienta el moratorio, crea un movimiento `castigo` (clase `CASTIGO`, sin renglones: el saldo NO se extingue), pasa a `castigado` con `castigado_en` y contabiliza `castigo.aplicado`: `capital` (menos el capital no reservado), `capital_no_reservado`, `interes`, `iva_interes` y `moratorio`, más `registro_orden` = total en cuentas de orden 7.1.02/7.2.02. Idempotente por `origenUuid`. Outbox `creditos.credito_castigado`. Los pagos posteriores se siguen aplicando con la observación `recuperacion_cartera_castigada`.
+## 12. Créditos migrados
+
+Clases ADITIVAS para arrancar con la cartera del sistema anterior (dominio Migración, docs/migracion.md): `Servicios/ServicioCreditoMigrado`, `Datos/DatosCreditoMigrado`, `Datos/DatosCuotaMigrada`. No cambian el comportamiento de los créditos originados en CoreLana.
+
+**`crearMigrado(DatosCreditoMigrado): Credito`**: una transacción, idempotente por `origenUuid` (= uuid de la fila de migración, guardado en `desembolso_uuid`). Otro origen con el mismo número ⇒ `creditos.contrato_duplicado` (409).
+- `origen_credito = migracion`, sin solicitud ni condiciones aprobadas (CHECK `creditos_migracion_chk`), `fecha_corte_migracion` = fecha de corte. El número del sistema anterior se conserva tal cual (`numero_contrato` y `numero_contrato_origen`; CHECK relajado solo para migrados: 1–20 caracteres alfanuméricos y `/_.-`).
+- Versión de condiciones 1 con `motivo = migracion` (tasa del archivo, moratorio de la versión de producto) y calendario 1 con las cuotas PENDIENTES del sistema anterior (números y fechas originales). Las cuotas pagadas no se migran.
+- Un movimiento inmutable `saldo_inicial_migracion` (clase `MIGRACION`) por categoría de concepto, renglones `cargo` por cuota, con fecha valor = corte. Nunca se simulan pagos históricos.
+- Estado `vigente` o `vencido` (días de atraso históricos: se calculan del vencimiento más antiguo pendiente); `vencido` inicia pago sostenido si la política lo exige.
+- Devengo: inicia en el corte (`ultimo_devengo = corte`). Cuota vencida: ya devengada. Cuota en curso: `devengo_base` = interés × días transcurridos / días de la cuota (HalfEven, 2 decimales) y devenga el resto hasta su vencimiento.
+- Moratorio: el moratorio del sistema anterior se toma como debido tal cual (`CalculoMoratorioCredito` suma los renglones `saldo_inicial_migracion` de moratorio); el de CoreLana corre desde el corte sobre la base asentada ese día.
+- Cartera asignada al gestor (o al promotor). Auditoría `creditos.credito.migrado`, outbox `creditos.credito_migrado`.
+
+**`importesApertura(Credito)`**: importes de la póliza de apertura por concepto (`capital`, `interes`, `iva_interes`, `moratorio`, sufijo `_vencido` en cartera vencida, y `cargo`): interés devengado al corte, cargos solo de cuotas vencidas, IVA de moratorio al cobro.
+
+**`operacionesPosteriores(Credito)`** y **`revertirMigrado(uuid, motivo, User)`**: la reversión se bloquea si hubo cualquier movimiento, devengo o traspaso posterior; si no, compensa cada movimiento de migración con un `reverso` (renglones negados), reemplaza las cuotas, cierra la asignación de cartera y deja el crédito `cancelado` (el índice único parcial libera el número para reimportar). Outbox `creditos.credito_migrado_revertido`.

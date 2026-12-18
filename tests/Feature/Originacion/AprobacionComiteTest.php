@@ -254,3 +254,11 @@ it('excepciones de política: exigen permiso, justificación y quedan auditadas 
     expect($s->fresh()->estado)->toBe(EstadoSolicitud::Aprobada)
         ->and(ExcepcionPolitica::query()->where('solicitud_credito_id', $s->id)->count())->toBe(1);
 });
+
+it('lista las sesiones de comité abiertas (bandeja del comité) y por estado', function () {
+    [$sesion] = comiteConMiembros($this->ctx);
+
+    $this->getJson('/api/v1/originacion/sesiones-comite')->assertOk()
+        ->assertJsonPath('data.0.uuid', $sesion->uuid)->assertJsonPath('meta.hay_mas', false);
+    $this->getJson('/api/v1/originacion/sesiones-comite?estado=cerrada')->assertOk()->assertJsonCount(0, 'data');
+});

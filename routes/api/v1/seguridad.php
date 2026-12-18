@@ -3,6 +3,7 @@
 use App\Dominios\Seguridad\Http\Controladores\ControladorAsignaciones;
 use App\Dominios\Seguridad\Http\Controladores\ControladorBajasUsuario;
 use App\Dominios\Seguridad\Http\Controladores\ControladorDelegaciones;
+use App\Dominios\Seguridad\Http\Controladores\ControladorDirectorioUsuarios;
 use App\Dominios\Seguridad\Http\Controladores\ControladorLimites;
 use App\Dominios\Seguridad\Http\Controladores\ControladorRoles;
 use App\Dominios\Seguridad\Http\Controladores\ControladorSesiones;
@@ -21,6 +22,9 @@ Route::prefix('seguridad')->name('seguridad.')->middleware(['auth:sanctum', Esta
     Route::post('sesiones/{sesion}/cerrar', [ControladorSesiones::class, 'cerrarPropia'])->whereUuid('sesion')->name('sesiones.cerrar');
     Route::delete('sesiones/{sesion}', [ControladorSesiones::class, 'eliminarPropia'])->whereUuid('sesion')->name('sesiones.eliminar');
     Route::delete('sesiones', [ControladorSesiones::class, 'eliminarCerradasPropias'])->name('sesiones.eliminar_cerradas');
+
+    // Directorio de usuarios (asignar casos, elegir gestor/coordinadora, mostrar nombres).
+    Route::get('usuarios', [ControladorDirectorioUsuarios::class, 'listar'])->name('usuarios.listar');
 
     // Usuarios: sesiones de otro usuario, baja/reactivación y roles.
     Route::prefix('usuarios/{usuario}')->whereUuid('usuario')->name('usuarios.')->group(function () {

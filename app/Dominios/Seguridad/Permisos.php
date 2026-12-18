@@ -58,8 +58,9 @@ final class Permisos implements CatalogoPermisos
             'seguridad.sesion.cerrar_todas' => ['descripcion' => 'Cerrar sesiones de usuarios de su ámbito', 'sensible' => true],
             'seguridad.sesion.eliminar_todas' => ['descripcion' => 'Eliminar registros de sesiones cerradas de usuarios de su ámbito', 'sensible' => true],
 
-            'seguridad.bitacora.ver' => ['descripcion' => 'Consultar la bitácora de auditoría'],
-            'seguridad.bitacora.exportar' => ['descripcion' => 'Exportar la bitácora de auditoría', 'sensible' => true],
+            // La bitácora de auditoría es del dominio Auditoría (`auditoria.bitacora.*`). Los antiguos
+            // `seguridad.bitacora.ver/exportar` (sin endpoint) se retiraron: en bases ya sincronizadas
+            // quedan como huérfanos y se borran con `corelana:permisos:sincronizar --eliminar-huerfanos`.
         ];
     }
 }

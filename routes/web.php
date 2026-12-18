@@ -2,9 +2,10 @@
 
 use Illuminate\Support\Facades\Route;
 
-Route::inertia('/', 'Welcome')->name('home');
-Route::middleware(['auth', 'verified'])->group(function () {
-    Route::inertia('dashboard', 'Dashboard')->name('dashboard');
+// Sin página de bienvenida pública: la raíz lleva al tablero (o al acceso si no hay sesión).
+Route::redirect('/', '/inicio')->name('home');
+Route::middleware(['auth'])->group(function () {
+    Route::redirect('dashboard', '/inicio')->name('dashboard');
 });
 
 require __DIR__.'/settings.php';

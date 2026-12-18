@@ -75,6 +75,10 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'credito_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
         });
         DB::statement('ALTER TABLE saldos_credito_conceptos ADD CONSTRAINT saldos_credito_conceptos_chk CHECK (saldo = total - pagado - condonado + ajustado AND saldo = pendiente + atrasado AND saldo >= 0)');
+        // Proyección actualizada en cada pago/devengo (docs/rendimiento.md): fillfactor para HOT updates y
+        // vacuum/analyze tempranos.
+        DB::statement('ALTER TABLE saldos_credito SET (fillfactor = 80, autovacuum_vacuum_scale_factor = 0.02, autovacuum_analyze_scale_factor = 0.02)');
+        DB::statement('ALTER TABLE saldos_credito_conceptos SET (fillfactor = 85, autovacuum_vacuum_scale_factor = 0.05)');
     }
 
     public function down(): void

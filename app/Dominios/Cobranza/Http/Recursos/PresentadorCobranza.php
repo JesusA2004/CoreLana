@@ -21,6 +21,34 @@ use Illuminate\Support\Facades\DB;
  */
 final class PresentadorCobranza
 {
+    /**
+     * Número de contrato y nombre del titular ENMASCARADO para listados (nombre de pila completo e
+     * iniciales de apellidos: "Juan P. G."); la ficha del cliente muestra el nombre completo con su permiso.
+     *
+     * @return array{numero_contrato: string|null, cliente_nombre: string|null}
+     */
+    private static function contrato(?int $creditoId): array
+    {
+        if ($creditoId === null) {
+            return ['numero_contrato' => null, 'cliente_nombre' => null];
+        }
+        $f = DB::table('creditos as c')->join('personas as p', 'p.id', '=', 'c.persona_id')->where('c.id', $creditoId)
+            ->first(['c.numero_contrato', 'p.nombre_completo']);
+
+        return ['numero_contrato' => $f?->numero_contrato, 'cliente_nombre' => $f !== null ? self::nombreEnmascarado((string) $f->nombre_completo) : null];
+    }
+
+    public static function nombreEnmascarado(string $nombre): string
+    {
+        $partes = preg_split('/\s+/u', trim($nombre), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if (count($partes) <= 1) {
+            return $nombre;
+        }
+        $primero = array_shift($partes);
+
+        return $primero.' '.implode(' ', array_map(fn (string $p) => mb_strtoupper(mb_substr($p, 0, 1)).'.', $partes));
+    }
+
     private static function uuid(string $tabla, ?int $id): ?string
     {
         if ($id === null) {
@@ -61,6 +89,7 @@ final class PresentadorCobranza
         return [
             'uuid' => $p->uuid,
             'credito_uuid' => self::uuid('creditos', $p->credito_id),
+            ...self::contrato($p->credito_id),
             'gestion_uuid' => self::uuid('gestiones_cobranza', $p->gestion_id),
             'monto' => (string) $p->monto,
             'monto_pagado' => (string) $p->monto_pagado,
@@ -86,6 +115,7 @@ final class PresentadorCobranza
             'uuid' => $c->uuid,
             'folio' => $c->folio,
             'credito_uuid' => self::uuid('creditos', $c->credito_id),
+            ...self::contrato($c->credito_id),
             'monto_total' => (string) $c->monto_total,
             'numero_pagos' => $c->numero_pagos,
             'fecha_inicio' => $c->fecha_inicio->toDateString(),

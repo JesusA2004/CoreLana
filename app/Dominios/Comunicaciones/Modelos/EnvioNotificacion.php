@@ -30,6 +30,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $error
  * @property string|null $motivo_descarte
  * @property string|null $id_externo
+ * @property string|null $codigo_error
+ * @property CarbonImmutable|null $ultimo_intento_en
  * @property string $clave_idempotencia
  * @property CarbonImmutable|null $programado_para
  * @property CarbonImmutable|null $bloqueado_hasta
@@ -55,6 +57,7 @@ class EnvioNotificacion extends Model
             'programado_para' => 'datetime',
             'bloqueado_hasta' => 'datetime',
             'enviado_en' => 'datetime',
+            'ultimo_intento_en' => 'datetime',
         ];
     }
 

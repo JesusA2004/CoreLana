@@ -29,8 +29,9 @@ return Application::configure(basePath: dirname(__DIR__))
         },
     )
     // Comandos y listeners de cada dominio: app/Dominios/<Dominio>/{Consola,Escuchas}
-    ->withCommands(glob(__DIR__.'/../app/Dominios/*/Consola', GLOB_ONLYDIR) ?: [])
-    ->withEvents(discover: glob(__DIR__.'/../app/Dominios/*/Escuchas', GLOB_ONLYDIR) ?: [])
+    // + núcleo de API (OpenAPI, latido del scheduler para /api/v1/salud): app/Nucleo/Api/{Consola,Escuchas}
+    ->withCommands([...(glob(__DIR__.'/../app/Dominios/*/Consola', GLOB_ONLYDIR) ?: []), __DIR__.'/../app/Nucleo/Api/Consola'])
+    ->withEvents(discover: [...(glob(__DIR__.'/../app/Dominios/*/Escuchas', GLOB_ONLYDIR) ?: []), __DIR__.'/../app/Nucleo/Api/Escuchas'])
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->prepend(Correlacion::class);
 
@@ -42,6 +43,10 @@ return Application::configure(basePath: dirname(__DIR__))
             before: SubstituteBindings::class,
             prepend: EstablecerContextoEmpresa::class,
         );
+
+        // Sanctum SPA: la UI web (mismo dominio, SANCTUM_STATEFUL_DOMAINS) llama a /api/v1 con la
+        // cookie de sesión + XSRF. Las apps móviles siguen usando token Bearer.
+        $middleware->statefulApi();
 
         $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
 

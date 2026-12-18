@@ -22,6 +22,9 @@ use Illuminate\Support\Str;
 require_once __DIR__.'/Soporte/ayudantes.php';
 
 beforeEach(function () {
+    // Reloj fijo ANTES de crear clientes: los consentimientos se otorgan antes de las corridas del 11/12/2026
+    // (sin esto la prueba dependía de la fecha real de ejecución).
+    $this->travelTo(CarbonImmutable::parse('2026-12-10 08:00', 'America/Mexico_City'));
     Http::preventStrayRequests();
     Mail::fake();
     $this->empresa = comEmpresa(['zona_horaria' => 'America/Mexico_City']);

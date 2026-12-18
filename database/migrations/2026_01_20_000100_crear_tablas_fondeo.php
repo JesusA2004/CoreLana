@@ -20,8 +20,8 @@ use Illuminate\Support\Facades\Schema;
  *    amortización del pasivo (generado con el Motor financiero).
  *  - pagos_pasivo y devengos_interes_pasivo: INMUTABLES (corelana_prohibir_modificacion).
  *  - asignaciones_cartera_fondeo: qué créditos están asignados/pignorados a qué fuente.
- *    `credito_id` es bigint SIN FK: la tabla `creditos` (dominio Créditos, 2026_01_09_*) aún no
- *    existe; la FK se agrega cuando se estabilice.
+ *    `credito_id` con FK compuesta (empresa_id, credito_id) → creditos (2026_01_09_*, anterior):
+ *    un crédito de otra empresa o inexistente nunca puede asignarse.
  */
 return new class extends Migration
 {
@@ -258,7 +258,7 @@ return new class extends Migration
             $table->foreignId('empresa_id')->constrained('empresas')->restrictOnDelete();
             $table->unsignedBigInteger('fuente_fondeo_id');
             $table->unsignedBigInteger('linea_fondeo_id')->nullable();
-            $table->unsignedBigInteger('credito_id')->comment('FK a creditos (dominio Créditos) cuando exista la tabla');
+            $table->unsignedBigInteger('credito_id')->comment('Crédito asignado (FK compuesta por empresa a creditos)');
             $table->string('tipo', 12)->default('asignado')->comment('asignado (fondeado) | garantia (pignorado/cedido en garantía)');
             $table->unsignedBigInteger('producto_crediticio_id')->nullable()->comment('Instantánea para concentración');
             $table->unsignedBigInteger('sucursal_id')->nullable()->comment('Instantánea para concentración');
@@ -276,6 +276,7 @@ return new class extends Migration
             $table->index(['empresa_id', 'credito_id']);
             $table->foreign(['empresa_id', 'fuente_fondeo_id'])->references(['empresa_id', 'id'])->on('fuentes_fondeo')->restrictOnDelete();
             $table->foreign(['empresa_id', 'linea_fondeo_id'])->references(['empresa_id', 'id'])->on('lineas_fondeo')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'credito_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
         });
         DB::statement("ALTER TABLE asignaciones_cartera_fondeo ADD CONSTRAINT asignaciones_fondeo_tipo_chk CHECK (tipo IN ('asignado','garantia'))");
         DB::statement("ALTER TABLE asignaciones_cartera_fondeo ADD CONSTRAINT asignaciones_fondeo_estado_chk CHECK (estado IN ('activa','liberada') AND (estado = 'liberada') = (fecha_liberacion IS NOT NULL))");

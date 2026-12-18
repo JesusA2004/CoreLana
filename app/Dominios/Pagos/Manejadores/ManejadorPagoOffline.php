@@ -35,7 +35,8 @@ use Throwable;
  *    aplicado_con_observacion → aplicada_con_observacion, en_revision → en_revision con el pago_uuid). Sin permiso
  *    ⇒ en_revision sin crear el pago (la operación queda registrada para el supervisor).
  *  - Folio del ticket impreso: se registra como uso del folio del dispositivo (usos_folio_dispositivo, ligado por
- *    operacion_uuid_cliente) y se guarda en el historial del pago; viaja en referencias.folio_ticket.
+ *    operacion_uuid_cliente), se guarda en `pagos.folio_ticket` (junto con `pagos.dispositivo_id`) y en el historial del
+ *    pago; viaja en referencias.folio_ticket.
  */
 final class ManejadorPagoOffline implements ManejadorOperacionOffline
 {

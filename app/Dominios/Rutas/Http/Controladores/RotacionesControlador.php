@@ -14,6 +14,7 @@ use App\Dominios\Rutas\Servicios\ServicioRotaciones;
 use App\Models\User;
 use App\Nucleo\Idempotencia\Idempotencia;
 use App\Nucleo\Idempotencia\ResultadoOperacion;
+use App\Nucleo\Observabilidad\Correlacion;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -26,6 +27,20 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
  */
 final class RotacionesControlador extends ControladorDominioRutas
 {
+    /** Qué falta corregir, en palabras de quien planea la rotación. */
+    private const MENSAJES_VALIDACION = [
+        'ruta_inactiva' => 'Una de las rutas ya no está activa.',
+        'titular_cambio' => 'El titular de una ruta cambió desde que se armó el plan; vuelve a revisarlo.',
+        'ruta_sin_asignar' => 'Una ruta quedaría sin gestor.',
+        'ruta_sin_asignar_no_permitida' => 'Una ruta quedaría sin gestor y la política no lo permite.',
+        'gestor_con_varias_rutas' => 'Un gestor quedaría con más de una ruta.',
+        'gestor_en_varias_rutas' => 'Un gestor aparece como entrante en varias rutas.',
+        'gestor_sin_ruta' => 'Un gestor se quedaría sin ruta.',
+        'entrante_es_suplente' => 'El gestor entrante es suplente de la ruta.',
+        'caja_abierta' => 'Un gestor tiene su caja abierta: debe cerrarla y entregar el efectivo antes del cambio.',
+        'jornada_abierta' => 'Un gestor tiene su jornada de campo abierta: debe cerrarla antes del cambio.',
+    ];
+
     /** Planes con al menos una ruta del alcance del usuario (el detalle exige alcance sobre todas). */
     public function index(Request $request): JsonResponse
     {
@@ -90,7 +105,20 @@ final class RotacionesControlador extends ControladorDominioRutas
         $modelo = $this->planAutorizado($request, $plan, Permisos::ROTACION_VALIDAR);
         $resultado = $servicio->validar($modelo, $this->usuario($request));
 
-        return response()->json(['data' => $this->presentar($modelo->refresh(), true), 'validacion' => $resultado], $resultado['valido'] ? 200 : 422);
+        $cuerpo = ['data' => $this->presentar($modelo->refresh(), true), 'validacion' => $resultado];
+        if (! $resultado['valido']) {
+            // Sobre de error estándar (docs/api.md, "Errores") sin perder data/validacion.
+            $mensajes = array_values(array_unique(array_map(fn (array $e) => self::MENSAJES_VALIDACION[$e['codigo'] ?? ''] ?? 'Hay un problema con una de las rutas del plan.', $resultado['errores'])));
+            $cuerpo['error'] = [
+                'codigo' => 'rotacion_invalida',
+                'mensaje' => 'El plan de rotación no se puede autorizar todavía: '.implode(' ', $mensajes),
+                'detalles' => ['errores' => $resultado['errores'], 'advertencias' => $resultado['advertencias']],
+                'errores' => ['movimientos' => $mensajes],
+                'id_correlacion' => Correlacion::id(),
+            ];
+        }
+
+        return response()->json($cuerpo, $resultado['valido'] ? 200 : 422);
     }
 
     public function autorizarPlan(Request $request, string $plan, ServicioRotaciones $servicio): JsonResponse

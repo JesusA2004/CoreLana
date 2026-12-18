@@ -18,5 +18,7 @@ final readonly class RespuestaFcm
         public string $estado,
         public ?string $idExterno = null,
         public ?string $error = null,
+        /** Código del proveedor (UNREGISTERED, QUOTA_EXCEEDED, HTTP 503, conexion...). */
+        public ?string $codigo = null,
     ) {}
 }

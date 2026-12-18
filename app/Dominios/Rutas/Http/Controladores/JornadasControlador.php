@@ -11,6 +11,8 @@ use App\Dominios\Rutas\Modelos\JornadaCampo;
 use App\Dominios\Rutas\Modelos\Ruta;
 use App\Dominios\Rutas\Permisos;
 use App\Dominios\Rutas\Servicios\ConsultasCampo;
+use App\Dominios\Rutas\Servicios\ServicioAvisoRastreo;
+use App\Dominios\Rutas\Servicios\ServicioHorarioRastreo;
 use App\Dominios\Rutas\Servicios\ServicioJornadas;
 use App\Dominios\Rutas\Servicios\ServicioRastreo;
 use App\Dominios\Seguridad\Servicios\AutorizadorCoreLana;
@@ -18,6 +20,7 @@ use App\Nucleo\Auditoria\Auditoria;
 use App\Nucleo\Idempotencia\Idempotencia;
 use App\Nucleo\Idempotencia\ResultadoOperacion;
 use App\Nucleo\Tenancy\ContextoEmpresa;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -142,20 +145,14 @@ final class JornadasControlador extends ControladorDominioRutas
     public function puntos(Request $request, string $jornada, ServicioRastreo $rastreo, Idempotencia $idempotencia): JsonResponse
     {
         $modelo = $this->buscar(JornadaCampo::class, $jornada);
+        // Solo la estructura: cada punto se valida por separado en ServicioRastreo (un punto malo se
+        // rechaza con código y el resto del lote se guarda).
         $datos = $request->validate([
             'lote' => ['nullable', 'uuid'],
-            'puntos' => ['required', 'array', 'min:1', 'max:5000'],
-            'puntos.*.latitud' => ['required', 'numeric', 'between:-90,90'],
-            'puntos.*.longitud' => ['required', 'numeric', 'between:-180,180'],
-            'puntos.*.precision_metros' => ['nullable', 'numeric', 'min:0', 'max:999999'],
-            'puntos.*.altitud' => ['nullable', 'numeric', 'between:-999999,999999'],
-            'puntos.*.velocidad' => ['nullable', 'numeric', 'min:0', 'max:999999'],
-            'puntos.*.rumbo' => ['nullable', 'numeric', 'between:0,360'],
-            'puntos.*.origen' => ['nullable', 'in:gps,red,manual'],
-            'puntos.*.simulada' => ['nullable', 'boolean'],
-            'puntos.*.capturado_en' => ['required', 'date'],
-            'puntos.*.bateria' => ['nullable', 'integer', 'between:0,100'],
-            'puntos.*.offline' => ['nullable', 'boolean'],
+            'puntos' => ['required', 'array', 'list', 'min:1', 'max:1000'],
+        ], [
+            'puntos.required' => 'El lote de ubicación no trae puntos.',
+            'puntos.max' => 'El lote trae demasiados puntos: divídelo.',
         ]);
         $usuario = $this->autorizar($request, Permisos::RASTREO_REGISTRAR, $this->ambitoOperativo($this->usuario($request), $modelo));
 
@@ -169,7 +166,7 @@ final class JornadasControlador extends ControladorDominioRutas
             throw new HttpException(428, 'La cabecera Idempotency-Key es obligatoria en esta operación.');
         }
 
-        /** @var list<array<string, mixed>> $puntos */
+        /** @var list<mixed> $puntos */
         $puntos = array_values($datos['puntos']);
         $dispositivo = $this->dispositivoDelToken($request) ?? $modelo->dispositivo_id;
 
@@ -180,6 +177,73 @@ final class JornadasControlador extends ControladorDominioRutas
         }, $usuario->id);
 
         return response()->json($resultado->respuesta, $resultado->repetida ? 200 : 201);
+    }
+
+    /**
+     * Estado del rastreo para la app del gestor: jornada abierta, ventana de jornada, cadencia sugerida,
+     * aviso de privacidad vigente (y si ya lo aceptó) y su última posición registrada.
+     */
+    public function estadoRastreo(Request $request, ServicioRastreo $rastreo, ServicioAvisoRastreo $avisos, ServicioHorarioRastreo $horario): JsonResponse
+    {
+        $usuario = $this->autorizar($request, Permisos::RASTREO_REGISTRAR);
+        $empresaId = $this->contexto->idRequerido();
+        /** @var JornadaCampo|null $jornada */
+        $jornada = JornadaCampo::query()->with('ruta')->where('usuario_id', $usuario->id)->where('estado', EstadoJornada::Abierta->value)->first();
+        $ultima = DB::table('ultimas_posiciones_rastreo')->where('empresa_id', $empresaId)->where('usuario_id', $usuario->id)
+            ->first(['capturado_en', 'ultima_comunicacion_en', 'precision_metros', 'estado_app']);
+        $capturado = $ultima === null ? null : CarbonImmutable::parse((string) $ultima->capturado_en);
+
+        return response()->json(['data' => [
+            'rastreo_activo' => $jornada !== null,
+            'jornada' => $jornada === null ? null : P::jornada($jornada),
+            'ventana' => $jornada === null ? null : $horario->resumen($jornada->ruta),
+            'intervalo_sugerido_s' => $rastreo->intervalos($empresaId),
+            'aviso' => $avisos->estado($usuario, $empresaId),
+            'ultima_posicion' => $ultima === null ? null : [
+                'capturado_en' => $capturado->toIso8601String(),
+                'ultima_comunicacion_en' => CarbonImmutable::parse((string) $ultima->ultima_comunicacion_en)->toIso8601String(),
+                'precision_metros' => $ultima->precision_metros,
+                'estado_app' => $ultima->estado_app,
+                'frescura' => $rastreo->frescura($empresaId, $capturado),
+            ],
+        ]])->header('Cache-Control', 'no-store');
+    }
+
+    /** Aviso de privacidad vigente del rastreo y si el usuario ya lo aceptó. */
+    public function aviso(Request $request, ServicioAvisoRastreo $avisos): JsonResponse
+    {
+        $usuario = $this->autorizar($request, Permisos::RASTREO_REGISTRAR);
+
+        return response()->json(['data' => $avisos->estado($usuario, $this->contexto->idRequerido())]);
+    }
+
+    public function aceptarAviso(Request $request, ServicioAvisoRastreo $avisos): JsonResponse
+    {
+        $datos = $request->validate(['version' => ['required', 'string', 'max:30'], 'acepta' => ['required', 'accepted']], [
+            'acepta.accepted' => 'Debes aceptar el aviso de ubicación de trabajo para continuar.',
+        ]);
+        $usuario = $this->autorizar($request, Permisos::RASTREO_REGISTRAR);
+        $avisos->aceptar($usuario, $this->contexto->idRequerido(), $datos['version'], 'app', $this->dispositivoDelToken($request));
+
+        return response()->json(['data' => $avisos->estado($usuario, $this->contexto->idRequerido())]);
+    }
+
+    public function publicarAviso(Request $request, ServicioAvisoRastreo $avisos): JsonResponse
+    {
+        $datos = $request->validate([
+            'version' => ['required', 'string', 'max:30', 'regex:/^[A-Za-z0-9._-]+$/'],
+            'titulo' => ['required', 'string', 'max:150'],
+            'texto' => ['required', 'string', 'min:40', 'max:10000'],
+            'vigente_desde' => ['nullable', 'date'],
+        ]);
+        $usuario = $this->autorizar($request, Permisos::AVISO_RASTREO_PUBLICAR);
+        $aviso = $avisos->publicar($usuario, $datos['version'], $datos['titulo'], $datos['texto'],
+            isset($datos['vigente_desde']) ? CarbonImmutable::parse((string) $datos['vigente_desde']) : null);
+
+        return response()->json(['data' => [
+            'uuid' => $aviso->uuid, 'version' => $aviso->version, 'titulo' => $aviso->titulo,
+            'vigente_desde' => $aviso->vigente_desde->toIso8601String(),
+        ]], 201);
     }
 
     /** Última posición de las jornadas ABIERTAS del alcance (auditado). */

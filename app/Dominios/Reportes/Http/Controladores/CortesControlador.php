@@ -8,6 +8,7 @@ use App\Dominios\Reportes\Enums\TipoCorte;
 use App\Dominios\Reportes\Modelos\Corte;
 use App\Dominios\Reportes\Permisos;
 use App\Dominios\Reportes\Servicios\ServicioCortes;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,10 +30,7 @@ final class CortesControlador extends ControladorReportes
             ->when($f['estado'] ?? null, fn ($q, $e) => $q->where('estado', $e))
             ->orderByDesc('fecha_corte')->orderByDesc('id')->cursorPaginate(50);
 
-        return response()->json([
-            'data' => array_map(fn (Corte $c) => $c->aArreglo(), $cortes->items()),
-            'siguiente' => $cortes->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($cortes, array_map(fn (Corte $c) => $c->aArreglo(), $cortes->items())));
     }
 
     public function show(Request $request, Corte $corte): JsonResponse
@@ -52,16 +50,44 @@ final class CortesControlador extends ControladorReportes
         return response()->json(['data' => $corte->aArreglo() + ['historial' => $historial, 'snapshots' => $snapshots]]);
     }
 
+    /**
+     * Agregados del corte por sucursal, gestor, producto o tramo de atraso. Regla 3: nunca se exponen ids
+     * internos; cada grupo trae su uuid público (`grupo`) y su nombre para mostrar (`nombre`).
+     * `por` admite sucursal|gestor|producto|bucket (y, por compatibilidad, sucursal_id|gestor_colaborador_id|producto_id).
+     */
     public function agregados(Request $request, Corte $corte): JsonResponse
     {
         $this->exigirPermiso($request, Permisos::SNAPSHOT_VER);
-        $agrupar = in_array($request->query('por'), ['sucursal_id', 'gestor_colaborador_id', 'producto_id', 'bucket'], true) ? (string) $request->query('por') : 'bucket';
-        $filas = DB::table('agregados_corte_cartera as a')->where('a.corte_id', $corte->id)
-            ->groupBy("a.{$agrupar}")->orderBy("a.{$agrupar}")
-            ->selectRaw("a.{$agrupar} AS grupo, SUM(a.contratos) AS contratos, SUM(a.saldo_capital)::text AS saldo_capital, SUM(a.saldo_actual)::text AS saldo_actual, SUM(a.cartera_vencida)::text AS cartera_vencida, SUM(a.total_atrasado)::text AS total_atrasado")
-            ->get()->map(fn ($f) => (array) $f)->all();
+        $alias = ['sucursal' => 'sucursal_id', 'gestor' => 'gestor_colaborador_id', 'producto' => 'producto_id', 'bucket' => 'bucket'];
+        $pedido = (string) $request->query('por', 'bucket');
+        $columna = $alias[$pedido] ?? (in_array($pedido, $alias, true) ? $pedido : 'bucket');
+        $por = (string) array_search($columna, $alias, true);
 
-        return response()->json(['data' => ['por' => $agrupar, 'grupos' => $filas]]);
+        $q = DB::table('agregados_corte_cartera as a')->where('a.corte_id', $corte->id);
+        [$grupo, $nombre] = match ($columna) {
+            'sucursal_id' => (function () use ($q) {
+                $q->leftJoin('sucursales as g', 'g.id', '=', 'a.sucursal_id');
+
+                return ['g.uuid::text', 'g.nombre'];
+            })(),
+            'gestor_colaborador_id' => (function () use ($q) {
+                $q->leftJoin('colaboradores as g', 'g.id', '=', 'a.gestor_colaborador_id')->leftJoin('personas as gp', 'gp.id', '=', 'g.persona_id');
+
+                return ['g.uuid::text', 'gp.nombre_completo'];
+            })(),
+            'producto_id' => (function () use ($q) {
+                $q->leftJoin('productos_crediticios as g', 'g.id', '=', 'a.producto_id');
+
+                return ['g.uuid::text', 'g.nombre'];
+            })(),
+            default => ['a.bucket', 'a.bucket'],
+        };
+
+        $filas = $q->groupByRaw("{$grupo}, {$nombre}")->orderByRaw("{$nombre} NULLS LAST")
+            ->selectRaw("{$grupo} AS grupo, {$nombre} AS nombre, SUM(a.contratos) AS contratos, SUM(a.saldo_capital)::text AS saldo_capital, SUM(a.saldo_actual)::text AS saldo_actual, SUM(a.cartera_vencida)::text AS cartera_vencida, SUM(a.total_atrasado)::text AS total_atrasado")
+            ->get()->map(fn ($f) => array_merge((array) $f, ['contratos' => (int) $f->contratos]))->all();
+
+        return response()->json(['data' => ['por' => $por, 'grupos' => $filas]]);
     }
 
     public function cerrar(Request $request, ServicioCortes $servicio): JsonResponse

@@ -156,7 +156,12 @@ final class ServicioCredito
             ]);
 
             $this->libro->cambiarEstadoInicial($credito, $usuarioId);
-            $titular = $solicitud->gestor_usuario_id ?? $condiciones->promotor_usuario_id;
+            // Titular de la cartera: el gestor indicado; si no, el titular de la ruta del crédito (la meta de
+            // cobranza es de quien cobra la ruta, G14); solo sin ruta, quien promovió el crédito.
+            $titularRuta = $solicitud->ruta_id !== null
+                ? DB::table('rutas')->where('empresa_id', $credito->empresa_id)->where('id', $solicitud->ruta_id)->value('gestor_titular_id')
+                : null;
+            $titular = $solicitud->gestor_usuario_id ?? ($titularRuta !== null ? (int) $titularRuta : null) ?? $condiciones->promotor_usuario_id;
             $this->cartera->asignarInicial($credito, $titular, $usuarioId);
 
             $this->auditoria->registrar('creditos.credito.creado', $credito, null, ['numero_contrato' => $credito->numero_contrato, 'monto' => (string) $credito->monto]);

@@ -12,6 +12,10 @@ use App\Dominios\Creditos\Modelos\Credito;
 use App\Dominios\Creditos\Modelos\TraspasoCartera;
 use App\Dominios\Creditos\Permisos;
 use App\Dominios\Creditos\Servicios\ServicioCartera;
+use App\Dominios\Organizacion\Servicios\FiltroAlcance;
+use App\Dominios\Seguridad\Servicios\AutorizadorCoreLana;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
+use App\Nucleo\Seguridad\AmbitoOperacion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -36,19 +40,31 @@ final class CarteraControlador extends ControladorCreditos
             }
         }
 
-        return response()->json(['data' => $datos, 'meta' => ['siguiente' => $pagina->nextCursor()?->encode()]]);
+        return response()->json(PaginaCursor::respuesta($pagina, $datos));
     }
 
     public function index(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::TRASPASO_VER);
-        $pagina = TraspasoCartera::query()->when($request->filled('estado'), fn ($q) => $q->where('estado', (string) $request->query('estado')))
-            ->orderByDesc('id')->cursorPaginate(50);
+        $usuario = $this->usuario($request);
+        $q = TraspasoCartera::query()->when($request->filled('estado'), fn ($q) => $q->where('estado', (string) $request->query('estado')));
+        // Ámbito: traspasos de las sucursales donde el usuario tiene el permiso (los de nivel empresa,
+        // sucursal_id NULL, solo con alcance total), más los que creó o donde es origen/destino.
+        if (! $this->autorizador instanceof AutorizadorCoreLana) {
+            $this->autorizar($request, Permisos::TRASPASO_VER);
+        } else {
+            $a = $this->autorizador->alcance($usuario, Permisos::TRASPASO_VER);
+            if ($a->vacio()) {
+                $this->autorizar($request, Permisos::TRASPASO_VER); // 403 con el mensaje estándar
+            }
+            if (! $a->total) {
+                $q->where(fn ($w) => $w->whereIn('sucursal_id', FiltroAlcance::sucursales($a))
+                    ->orWhereIn('sucursal_id', fn ($s) => $s->select('sucursal_id')->from('nodos_operativos')->whereIn('id', $a->nodos === [] ? [0] : $a->nodos))
+                    ->orWhere('creado_por', $usuario->id)->orWhere('origen_usuario_id', $usuario->id)->orWhere('destino_usuario_id', $usuario->id));
+            }
+        }
+        $pagina = $q->orderByDesc('id')->cursorPaginate(50);
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (TraspasoCartera $t) => PresentadorCredito::traspaso($t))->all(),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, collect($pagina->items())->map(fn (TraspasoCartera $t) => PresentadorCredito::traspaso($t))->all()));
     }
 
     public function store(Request $request, ServicioCartera $cartera): JsonResponse
@@ -105,9 +121,13 @@ final class CarteraControlador extends ControladorCreditos
 
     public function show(Request $request, string $traspaso): JsonResponse
     {
-        $this->autorizar($request, Permisos::TRASPASO_VER);
+        $usuario = $this->usuario($request);
+        $t = $this->traspaso($traspaso);
+        if (! in_array($usuario->id, [$t->creado_por, $t->origen_usuario_id, $t->destino_usuario_id], true)) {
+            $this->autorizador->verificar($usuario, Permisos::TRASPASO_VER, new AmbitoOperacion($t->empresa_id, sucursalId: $t->sucursal_id));
+        }
 
-        return response()->json(['data' => PresentadorCredito::traspaso($this->traspaso($traspaso))]);
+        return response()->json(['data' => PresentadorCredito::traspaso($t)]);
     }
 
     public function validar(Request $request, string $traspaso, ServicioCartera $cartera): JsonResponse

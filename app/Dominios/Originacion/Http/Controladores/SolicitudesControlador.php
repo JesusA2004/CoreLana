@@ -87,7 +87,7 @@ final class SolicitudesControlador extends ControladorOriginacion
 
     public function index(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::SOLICITUD_VER);
+        $usuario = $this->autorizarConsulta($request, Permisos::SOLICITUD_VER);
         $f = $request->validate([
             'estado' => ['sometimes', Rule::in(EstadoSolicitud::valores())],
             'subestatus' => ['sometimes', 'string', 'max:40'],
@@ -117,6 +117,7 @@ final class SolicitudesControlador extends ControladorOriginacion
             ->when(isset($f['ejecutivo']), fn ($q) => $q->where('ejecutivo_usuario_id', $this->idUsuario($f['ejecutivo'], 'ejecutivo')))
             ->when(isset($f['promotor']), fn ($q) => $q->where('promotor_usuario_id', $this->idUsuario($f['promotor'], 'promotor')))
             ->orderByDesc('id');
+        $this->filtrarPorAlcance($q, $usuario, Permisos::SOLICITUD_VER, 'solicitudes_credito.sucursal_id', 'solicitudes_credito.nodo_id');
 
         $pagina = $q->cursorPaginate($this->porPagina($request));
 
@@ -187,7 +188,7 @@ final class SolicitudesControlador extends ControladorOriginacion
         return $this->idempotente($request, 'originacion.solicitud.crear', $v, function () use ($accion, $datos, $usuario) {
             $s = $accion->ejecutar($datos, $usuario);
 
-            return [$this->presentar($s), $s];
+            return [['data' => $this->presentar($s)], $s];
         });
     }
 
@@ -239,7 +240,7 @@ final class SolicitudesControlador extends ControladorOriginacion
      */
     public function simular(Request $request, ConsultaConfiguracionProducto $productos, VerificadorSolicitud $verificador, SimuladorOriginacion $simulador): JsonResponse
     {
-        $this->autorizar($request, Permisos::SIMULACION_SIMULAR);
+        $this->autorizarConsulta($request, Permisos::SIMULACION_SIMULAR);
         $v = $request->validate([
             'producto' => ['required', 'uuid'],
             'cliente' => ['sometimes', 'nullable', 'uuid'],
@@ -435,7 +436,7 @@ final class SolicitudesControlador extends ControladorOriginacion
      */
     public function rechazosPersona(Request $request, Persona $persona, ConsultaHistorialRechazos $consulta): JsonResponse
     {
-        $this->autorizar($request, Permisos::HISTORIAL_RECHAZOS_VER);
+        $this->autorizarConsulta($request, Permisos::HISTORIAL_RECHAZOS_VER);
 
         return response()->json(['data' => $consulta->dePersona($persona->id)]);
     }

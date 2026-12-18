@@ -15,8 +15,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Crédito asignado (o cedido en garantía) a una fuente de fondeo. `credito_id` sin FK hasta que exista
- * la tabla `creditos` (dominio Créditos). Un crédito tiene a lo más una asignación activa (índice parcial).
+ * Crédito asignado (o cedido en garantía) a una fuente de fondeo. `credito_id` con FK compuesta
+ * (empresa_id, credito_id) a `creditos`. Un crédito tiene a lo más una asignación activa (índice parcial).
  *
  * @property int $id
  * @property string $uuid

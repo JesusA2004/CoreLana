@@ -15,7 +15,7 @@ final class ConfiguracionRutas
 {
     /** @var array<string, int|float|bool|string|list<string>> */
     public const DEFECTOS = [
-        'rutas.rastreo.max_puntos_por_lote' => 500,
+        'rutas.rastreo.max_puntos_por_lote' => 50,
         'rutas.rastreo.lote_sincrono_max' => 50,
         'rutas.rastreo.permitir_sin_horario' => false,
         'rutas.rastreo.minutos_margen_horario' => 0,
@@ -23,6 +23,22 @@ final class ConfiguracionRutas
         'rutas.rastreo.precision_umbral_metros' => 100,
         'rutas.rastreo.velocidad_maxima_mps' => 55.6,
         'rutas.rastreo.minutos_inactividad' => 30,
+        // Plausibilidad del reloj del dispositivo por punto (rechazo individual, no del lote).
+        'rutas.rastreo.segundos_tolerancia_futuro' => 120,
+        'rutas.rastreo.horas_antiguedad_maxima' => 24,
+        // Cadencia sugerida al dispositivo (se devuelve en cada respuesta de rastreo).
+        'rutas.rastreo.intervalo_foreground_s' => 15,
+        'rutas.rastreo.intervalo_background_s' => 60,
+        'rutas.rastreo.distancia_background_metros' => 50,
+        // Ventana de jornada de la empresa (HH:MM, zona de la empresa) usada si la ruta no tiene
+        // horarios de operación; inicio > fin cruza la medianoche (22:00–06:00). Vacía = sin ventana.
+        'rutas.rastreo.ventana_inicio' => '',
+        'rutas.rastreo.ventana_fin' => '',
+        // Frescura de la última posición en el mapa en vivo.
+        'rutas.rastreo.segundos_frescura_reciente' => 120,
+        'rutas.rastreo.segundos_frescura_antigua' => 900,
+        // A lo más una difusión en vivo por gestor cada N segundos.
+        'rutas.rastreo.segundos_difusion_minima' => 10,
         'rutas.geocerca.puntos_consecutivos' => 3,
         'rutas.geocerca.minutos_sostenidos' => 5,
         'rutas.alertas.roles_destinatarios' => ['supervisor', 'gerente_sucursal'],
@@ -32,6 +48,7 @@ final class ConfiguracionRutas
         'rutas.evidencias.minutos_url_temporal' => 10,
         'rutas.aviso_privacidad.version_vigente' => '',
         'rutas.retencion.meses_puntos' => 6,
+        'rutas.retencion.dias_ultima_posicion' => 7,
         'rutas.cobertura.volante_multiples_rutas' => true,
         'rutas.gestor_una_ruta' => false,
         'rutas.rotacion.movimientos_sincronos_max' => 20,

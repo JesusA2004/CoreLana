@@ -3,7 +3,6 @@
 use App\Nucleo\Auditoria\ParticionesAuditoria;
 use App\Nucleo\Outbox\RelevoOutbox;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schedule;
 
 /*
@@ -38,18 +37,11 @@ Artisan::command('corelana:auditoria:particiones {--meses=}', function () {
     }
 })->purpose('Crea particiones mensuales futuras de la bitácora de auditoría');
 
-Artisan::command('corelana:idempotencia:purgar', function () {
-    $total = 0;
-    do {
-        $borradas = DB::delete('DELETE FROM claves_idempotencia WHERE id IN (SELECT id FROM claves_idempotencia WHERE expira_en < now() LIMIT 5000)');
-        $total += $borradas;
-    } while ($borradas > 0);
-    $this->info("Claves de idempotencia expiradas eliminadas: {$total}");
-})->purpose('Elimina claves de idempotencia vencidas por lotes');
-
 Schedule::command('corelana:outbox:publicar')->everyMinute()->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:auditoria:particiones')->daily()->onOneServer();
-// La purga de claves de idempotencia la hace la política de retención (corelana:retencion:ejecutar).
+// La purga de claves de idempotencia vencidas la hace la política de retención `claves_idempotencia`
+// (corelana:retencion:ejecutar, abajo). El antiguo corelana:idempotencia:purgar se retiró: borraba lo
+// mismo (expira_en < now()) sin registro en registros_retencion ni límites por lote.
 
 // Rutas y campo: particiones mensuales de puntos_rastreo + retención (minimización de datos).
 Schedule::command('corelana:rutas:particiones --depurar')->daily()->onOneServer();
@@ -88,6 +80,12 @@ Schedule::command('corelana:cobranza:recordatorios-promesas --todas')->dailyAt('
 Schedule::command('corelana:cobranza:alertas-mora --todas')->dailyAt('06:00')->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:cobranza:resumen-supervisores --todas')->dailyAt('18:00')->withoutOverlapping()->onOneServer();
 Schedule::command('corelana:cobranza:vencer-tareas --todas')->hourly()->withoutOverlapping()->onOneServer();
+
+// Revisiones (bandeja de mesa de control): conciliación del índice con los dominios dueños, escalamiento
+// por SLA y resumen diario a supervisores.
+Schedule::command('corelana:revisiones:conciliar')->everyFifteenMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:revisiones:escalar')->everyFifteenMinutes()->withoutOverlapping()->onOneServer();
+Schedule::command('corelana:revisiones:escalar --resumen')->dailyAt('08:00')->onOneServer();
 
 // Comunicaciones: recordatorios programados (idempotentes por ocurrencia) y reintento de envíos diferidos.
 Schedule::command('corelana:recordatorios:ejecutar')->everyMinute()->withoutOverlapping()->onOneServer();

@@ -2,6 +2,7 @@
 
 namespace App\Dominios\Personas\Http\Recursos;
 
+use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Personas\Modelos\BloqueoPersona;
 use App\Dominios\Personas\Modelos\Cliente;
 use App\Dominios\Personas\Modelos\Colaborador;
@@ -16,6 +17,7 @@ use App\Dominios\Personas\Modelos\Referencia;
 use App\Dominios\Personas\Modelos\RelacionPersona;
 use App\Dominios\Personas\Modelos\SolicitudFusion;
 use App\Dominios\Personas\Servicios\Enmascarador;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 use LogicException;
@@ -58,6 +60,8 @@ final class DatoPersonaRecurso extends JsonResource
                 'origen' => $r->origen->value,
                 'sincronizado_en' => $r->sincronizado_en?->toIso8601String(),
                 'tiene_usuario' => $r->usuario_id !== null,
+                'usuario_uuid' => $r->usuario_id !== null ? User::query()->whereKey($r->usuario_id)->value('uuid') : null,
+                'sucursal_uuid' => $r->sucursal_id !== null ? Sucursal::query()->whereKey($r->sucursal_id)->value('uuid') : null,
             ],
             $r instanceof Puesto => ['uuid' => $r->uuid, 'clave' => $r->clave, 'nombre' => $r->nombre, 'activo' => $r->activo, 'de_people' => $r->people_id !== null],
             $r instanceof Domicilio => [

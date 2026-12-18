@@ -18,6 +18,7 @@ use App\Dominios\Caja\Modelos\SesionCaja;
 use App\Dominios\Caja\Permisos;
 use App\Dominios\Caja\Servicios\ServicioCaja;
 use App\Dominios\Caja\Servicios\ServicioSesionesCaja;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -96,10 +97,7 @@ final class SesionesControlador extends ControladorCaja
             ->orderByDesc('id')
             ->cursorPaginate((int) ($filtros['por_pagina'] ?? 25));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (SesionCaja $s) => PresentadorCaja::sesion($s))->all(),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, collect($pagina->items())->map(fn (SesionCaja $s) => PresentadorCaja::sesion($s))->all()));
     }
 
     public function movimientos(Request $request, string $sesion): JsonResponse
@@ -110,10 +108,7 @@ final class SesionesControlador extends ControladorCaja
         $pagina = MovimientoCaja::query()->where('sesion_id', $modelo->id)->orderBy('id')
             ->cursorPaginate(max(1, min(200, $request->integer('por_pagina', 100))));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (MovimientoCaja $m) => PresentadorCaja::movimiento($m))->all(),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, collect($pagina->items())->map(fn (MovimientoCaja $m) => PresentadorCaja::movimiento($m))->all()));
     }
 
     public function iniciarCorte(Request $request, string $sesion, ServicioSesionesCaja $servicio): JsonResponse

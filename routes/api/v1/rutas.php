@@ -52,8 +52,13 @@ Route::prefix('rutas')->name('rutas.')
         Route::get('jornadas/en-vivo', [JornadasControlador::class, 'enVivo'])->name('jornadas.en-vivo');
         Route::get('jornadas/{jornada}', [JornadasControlador::class, 'show'])->whereUuid('jornada')->name('jornadas.show');
         Route::post('jornadas/{jornada}/cerrar', [JornadasControlador::class, 'cerrar'])->whereUuid('jornada')->name('jornadas.cerrar');
-        Route::post('jornadas/{jornada}/puntos', [JornadasControlador::class, 'puntos'])->whereUuid('jornada')->name('jornadas.puntos');
+        Route::post('jornadas/{jornada}/puntos', [JornadasControlador::class, 'puntos'])->whereUuid('jornada')->middleware('throttle:30,1')->name('jornadas.puntos');
         Route::get('jornadas/{jornada}/recorrido', [JornadasControlador::class, 'recorrido'])->whereUuid('jornada')->name('jornadas.recorrido');
+
+        Route::get('rastreo/estado', [JornadasControlador::class, 'estadoRastreo'])->name('rastreo.estado');
+        Route::get('rastreo/aviso', [JornadasControlador::class, 'aviso'])->name('rastreo.aviso');
+        Route::post('rastreo/aviso/aceptar', [JornadasControlador::class, 'aceptarAviso'])->middleware('throttle:20,1')->name('rastreo.aviso.aceptar');
+        Route::post('rastreo/avisos', [JornadasControlador::class, 'publicarAviso'])->name('rastreo.avisos.publicar');
 
         Route::get('alertas', [AlertasControlador::class, 'index'])->name('alertas.index');
         Route::get('alertas/{alerta}', [AlertasControlador::class, 'show'])->whereUuid('alerta')->name('alertas.show');

@@ -125,6 +125,8 @@ final class Permisos implements CatalogoPermisos
 
     public const BOVEDA_EXPORTAR = 'caja.boveda.exportar';
 
+    public const REGLAS_CONTABLES_INSTALAR = 'caja.reglas_contables.instalar';
+
     public static function definiciones(): array
     {
         return [
@@ -184,6 +186,7 @@ final class Permisos implements CatalogoPermisos
             self::BOVEDA_TRASPASAR => ['descripcion' => 'Traspasar efectivo de bóveda a cajas (fondeo de jornada)', 'sensible' => true, 'por_monto' => true],
             self::BOVEDA_DEPOSITAR => ['descripcion' => 'Depositar efectivo de bóveda en bancos', 'sensible' => true, 'por_monto' => true],
             self::BOVEDA_EXPORTAR => ['descripcion' => 'Exportar bóvedas y sus movimientos'],
+            self::REGLAS_CONTABLES_INSTALAR => ['descripcion' => 'Instalar las reglas contables (plantilla) de los movimientos propios de Caja', 'sensible' => true],
         ];
     }
 }

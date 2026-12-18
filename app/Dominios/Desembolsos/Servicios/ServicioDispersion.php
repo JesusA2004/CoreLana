@@ -29,6 +29,7 @@ use App\Nucleo\Folios\Folios;
 use App\Nucleo\Idempotencia\Idempotencia;
 use App\Nucleo\Idempotencia\ResultadoOperacion;
 use App\Nucleo\Outbox\Outbox;
+use App\Nucleo\Seguridad\AmbitoOperacion;
 use App\Nucleo\Seguridad\Autorizador;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Carbon;
@@ -109,7 +110,7 @@ final class ServicioDispersion
     /** Consulta al proveedor un intento pendiente y aplica su respuesta (job o pantalla de monitoreo). */
     public function consultarIntento(IntentoDesembolso $intento, User $operador): IntentoDesembolso
     {
-        $this->autorizador->verificar($operador, Permisos::CONFIRMAR_DISPERSION);
+        $this->autorizador->verificar($operador, Permisos::CONFIRMAR_DISPERSION, $this->ambitoIntento($intento));
         if ($intento->estado->vivo() && $intento->canal === 'spei') {
             $respuesta = $this->proveedor->consultar($intento->referencia_envio);
             if ($respuesta !== null) {
@@ -227,7 +228,7 @@ final class ServicioDispersion
      */
     public function confirmarManual(IntentoDesembolso $intento, User $operador, bool $exitoso, ?string $claveRastreo, ?string $motivo, ?string $fecha = null): IntentoDesembolso
     {
-        $this->autorizador->verificar($operador, Permisos::CONFIRMAR_DISPERSION);
+        $this->autorizador->verificar($operador, Permisos::CONFIRMAR_DISPERSION, $this->ambitoIntento($intento));
         if ($exitoso && ($claveRastreo === null || trim($claveRastreo) === '')) {
             throw new ErrorDesembolso('clave_rastreo_requerida', 'Una confirmación exitosa requiere la clave de rastreo.');
         }
@@ -363,6 +364,12 @@ final class ServicioDispersion
 
                     continue;
                 }
+                // El permiso de importar es de empresa; cada línea exige además confirmar en el ámbito de su solicitud.
+                if (! $this->autorizador->puede($operador, Permisos::CONFIRMAR_DISPERSION, $this->ambitoIntento($intento))) {
+                    $resumen['errores'][] = ['linea' => $l['linea'], 'referencia' => $l['referencia'], 'error' => 'sin_permiso'];
+
+                    continue;
+                }
                 try {
                     $this->procesarRespuesta($intento, new RespuestaDispersion(
                         $l['estado'] === 'exitoso' ? RespuestaDispersion::EXITOSO : RespuestaDispersion::RECHAZADO,
@@ -454,5 +461,11 @@ final class ServicioDispersion
             fecha: $this->fechas->hoy(),
             moneda: $s->moneda,
         );
+    }
+
+    /** Ámbito (sucursal) de la solicitud de desembolso del intento. */
+    private function ambitoIntento(IntentoDesembolso $intento): AmbitoOperacion
+    {
+        return SolicitudDesembolso::query()->findOrFail($intento->solicitud_desembolso_id)->ambito();
     }
 }

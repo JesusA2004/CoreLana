@@ -36,6 +36,7 @@ final class DenegarAccesoUsuarioBloqueado
             'motivo' => $fila->dado_de_baja_en !== null ? 'usuario_dado_de_baja' : 'usuario_bloqueado', 'guard' => $evento->guard,
         ]);
 
-        throw ValidationException::withMessages([Fortify::username() => 'El usuario está bloqueado o dado de baja.']);
+        // Mismo mensaje que credenciales incorrectas: no se revela el estado de la cuenta.
+        throw ValidationException::withMessages([Fortify::username() => [trans('auth.failed')]]);
     }
 }

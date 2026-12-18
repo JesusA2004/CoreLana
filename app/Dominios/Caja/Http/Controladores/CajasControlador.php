@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Dominios\Caja\Http\Controladores;
 
 use App\Dominios\Caja\Acciones\InstalarDenominacionesBase;
+use App\Dominios\Caja\Acciones\InstalarReglasContablesCaja;
 use App\Dominios\Caja\Enums\EstadoCaja;
 use App\Dominios\Caja\Enums\ModalidadCaja;
 use App\Dominios\Caja\Enums\RolAsignacionCaja;
@@ -82,6 +83,11 @@ final class CajasControlador extends ControladorCaja
         }
 
         $atributos = $this->atributos($datos, $sucursal, $catalogo);
+        // G12: la bóveda custodia de forma continua (recibe entregas de días anteriores y las deposita o
+        // traslada después); por omisión no tiene ciclo diario. Puede activarse explícitamente.
+        if ($datos['tipo'] === TipoCaja::Boveda->value && ! array_key_exists('requiere_ciclo_diario', $datos)) {
+            $atributos['requiere_ciclo_diario'] = false;
+        }
         if (Caja::query()->where('codigo', $atributos['codigo'])->exists()) {
             throw new ErrorCaja('codigo_duplicado', "Ya existe una caja con código {$atributos['codigo']}.", null, 409);
         }
@@ -173,6 +179,14 @@ final class CajasControlador extends ControladorCaja
         $moneda = $request->validate(['moneda' => ['nullable', 'in:MXN']])['moneda'] ?? 'MXN';
 
         return response()->json(['data' => ['creadas' => $accion->ejecutar($moneda)]]);
+    }
+
+    /** Instala (idempotente) las reglas contables plantilla de Caja en la empresa en contexto. */
+    public function instalarReglasContables(Request $request, InstalarReglasContablesCaja $accion): JsonResponse
+    {
+        $this->autorizar($request, Permisos::REGLAS_CONTABLES_INSTALAR);
+
+        return response()->json(['data' => ['agregadas' => $accion->ejecutar()]]);
     }
 
     /**

@@ -17,7 +17,14 @@ final readonly class ResultadoEnvio
         public ?string $error = null,
         public ?MotivoDescarte $motivo = null,
         public ?string $destinoEnmascarado = null,
+        public ?string $codigo = null,
     ) {}
+
+    /** Mismo resultado con el código del proveedor del intento (envios_notificacion.codigo_error). */
+    public function conCodigo(?string $codigo): self
+    {
+        return new self($this->tipo, $this->idExterno, $this->error, $this->motivo, $this->destinoEnmascarado, $codigo === null ? null : mb_substr($codigo, 0, 60));
+    }
 
     public static function enviado(?string $idExterno = null, ?string $destino = null): self
     {

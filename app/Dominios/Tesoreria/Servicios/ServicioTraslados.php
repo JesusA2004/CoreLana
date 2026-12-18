@@ -2,6 +2,12 @@
 
 namespace App\Dominios\Tesoreria\Servicios;
 
+use App\Dominios\Caja\Datos\RegistroMovimientoCaja;
+use App\Dominios\Caja\Enums\EstadoSesionCaja;
+use App\Dominios\Caja\Enums\MedioCaja;
+use App\Dominios\Caja\Enums\TipoMovimientoCaja;
+use App\Dominios\Caja\Modelos\Caja;
+use App\Dominios\Caja\Servicios\ServicioCaja;
 use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Tesoreria\Enums\DestinoFondeo;
 use App\Dominios\Tesoreria\Enums\EstadoTraslado;
@@ -231,10 +237,46 @@ final class ServicioTraslados
 
             $fecha = isset($datos['fecha']) ? CarbonImmutable::parse($datos['fecha'])->startOfDay() : $this->reloj->hoy();
             $contable = $this->contabilizador->contabilizar($t->tipoTraslado()->evento('confirmar_recepcion'), $t, $fecha, $usuario->id);
-            $this->registrarHecho($t, 'confirmar_recepcion', $anterior, $usuario, null, ['contabilidad' => $contable]);
+            $movimientoCaja = $t instanceof Fondeo && $t->destino_tipo === DestinoFondeo::Caja ? $this->entrarACaja($t, $usuario, $fecha) : null;
+            $this->registrarHecho($t, 'confirmar_recepcion', $anterior, $usuario, null, array_filter(['contabilidad' => $contable, 'movimiento_caja_uuid' => $movimientoCaja]));
 
             return $t;
         });
+    }
+
+    /**
+     * El efectivo del fondeo recibido entra al libro de la caja destino (movimiento fondeo_entrada en su
+     * sesión abierta, idempotente por uuid del fondeo). La póliza ya la generó Tesorería (fondeo_recibido),
+     * así que Caja no contabiliza este movimiento. Sin sesión abierta no se confirma: el fondeo sigue
+     * enviado (el efectivo está en tránsito, no se pierde) hasta que el encargado abra su caja.
+     */
+    private function entrarACaja(Fondeo $f, User $usuario, CarbonImmutable $fecha): string
+    {
+        $cajas = app(ServicioCaja::class);
+        $caja = $f->destino_caja_uuid !== null ? Caja::query()->where('uuid', $f->destino_caja_uuid)->first() : null;
+        if ($caja === null) {
+            throw new ErrorTesoreria('No encontramos la caja destino de este fondeo. Revisa que la caja siga activa.', 'tesoreria.caja_no_encontrada', 422);
+        }
+        $sesion = $cajas->sesionViva($caja);
+        if ($sesion === null || $sesion->estado !== EstadoSesionCaja::Abierta) {
+            throw new ErrorTesoreria("La caja {$caja->codigo} no tiene una sesión abierta. Pide a su encargado que la abra y vuelve a confirmar la recepción del fondeo.", 'tesoreria.caja_sin_sesion_abierta', 409);
+        }
+
+        $movimiento = $cajas->registrarMovimiento(new RegistroMovimientoCaja(
+            sesionUuid: $sesion->uuid,
+            tipo: TipoMovimientoCaja::FondeoEntrada,
+            monto: (string) $f->monto,
+            medio: MedioCaja::from($f->medio->value),
+            usuario: $usuario,
+            origenTipo: 'fondeo',
+            origenUuid: $f->uuid,
+            fechaValor: $fecha,
+            concepto: mb_substr('Fondeo '.$f->folio.' de Tesorería', 0, 300),
+            moneda: $f->moneda,
+            metadatos: ['folio_fondeo' => $f->folio],
+        ));
+
+        return $movimiento->uuid;
     }
 
     public function rechazar(TrasladoTesoreria $traslado, User $usuario, string $motivo): TrasladoTesoreria

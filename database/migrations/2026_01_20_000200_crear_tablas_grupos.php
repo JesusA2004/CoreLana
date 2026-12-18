@@ -15,8 +15,8 @@ use Illuminate\Support\Facades\Schema;
  *    banderas de garantía solidaria / cruzada.
  *  - integrantes_grupo: membresías con alta/baja; UNA membresía activa por persona en el mismo grupo y
  *    un solo titular por cargo directivo activo (índices únicos parciales).
- *  - ciclos_grupo + participaciones_ciclo: historial de ciclos; `credito_grupal_id` / `credito_id` son
- *    bigint SIN FK (la tabla `creditos` es del dominio Créditos y aún no existe).
+ *  - ciclos_grupo + participaciones_ciclo: historial de ciclos; `credito_grupal_id` / `credito_id` con FK
+ *    compuesta (empresa_id, …) → creditos (2026_01_09_*, anterior a esta migración).
  *  - historial_estado_grupo: transiciones inmutables.
  *
  * Los conteos hombres/mujeres NO se almacenan: se derivan de personas_fisicas.sexo.
@@ -122,7 +122,7 @@ return new class extends Migration
             $table->string('estado', 10)->default('abierto')->comment('abierto | cerrado | cancelado');
             $table->foreignId('producto_crediticio_id')->nullable()->constrained('productos_crediticios')->restrictOnDelete();
             $table->unsignedBigInteger('solicitud_credito_id')->nullable()->comment('FK a solicitudes_credito (Originación) cuando se integre');
-            $table->unsignedBigInteger('credito_grupal_id')->nullable()->comment('FK a creditos (Créditos) cuando exista la tabla');
+            $table->unsignedBigInteger('credito_grupal_id')->nullable()->comment('Crédito grupal (FK compuesta por empresa a creditos)');
             $table->unsignedSmallInteger('integrantes_al_inicio');
             $table->string('motivo_cierre', 300)->nullable();
             $table->foreignId('abierto_por')->nullable()->constrained('users')->nullOnDelete();
@@ -133,6 +133,7 @@ return new class extends Migration
             $table->unique(['empresa_id', 'id']);
             $table->index(['empresa_id', 'estado']);
             $table->foreign(['empresa_id', 'grupo_solidario_id'])->references(['empresa_id', 'id'])->on('grupos_solidarios')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'credito_grupal_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
         });
         DB::statement("ALTER TABLE ciclos_grupo ADD CONSTRAINT ciclos_estado_chk CHECK (estado IN ('abierto','cerrado','cancelado') AND (estado = 'abierto') = (fecha_fin IS NULL))");
         DB::statement('ALTER TABLE ciclos_grupo ADD CONSTRAINT ciclos_fechas_chk CHECK (numero >= 1 AND (fecha_fin IS NULL OR fecha_fin >= fecha_inicio))');
@@ -144,13 +145,14 @@ return new class extends Migration
             $table->unsignedBigInteger('ciclo_grupo_id');
             $table->foreignId('integrante_grupo_id')->constrained('integrantes_grupo')->restrictOnDelete();
             $table->string('cargo', 12)->comment('Cargo al iniciar el ciclo (instantánea)');
-            $table->unsignedBigInteger('credito_id')->nullable()->comment('Crédito individual del integrante: FK a creditos cuando exista');
+            $table->unsignedBigInteger('credito_id')->nullable()->comment('Crédito individual del integrante (FK compuesta por empresa a creditos)');
             $table->decimal('monto_solicitado', 24, 2)->nullable();
             $table->timestampsTz();
 
             $table->unique(['ciclo_grupo_id', 'integrante_grupo_id']);
             $table->index(['empresa_id', 'credito_id']);
             $table->foreign(['empresa_id', 'ciclo_grupo_id'])->references(['empresa_id', 'id'])->on('ciclos_grupo')->restrictOnDelete();
+            $table->foreign(['empresa_id', 'credito_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
         });
         DB::statement('ALTER TABLE participaciones_ciclo ADD CONSTRAINT participaciones_monto_chk CHECK (monto_solicitado IS NULL OR monto_solicitado > 0)');
 

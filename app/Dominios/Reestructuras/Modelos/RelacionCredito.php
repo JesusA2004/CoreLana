@@ -23,7 +23,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property int $credito_origen_id
  * @property int $credito_destino_id
  * @property string $tipo
- * @property int $solicitud_reestructura_id
+ * @property int|null $solicitud_reestructura_id (null: renovación originada en Originación, liquidada por Desembolsos)
  * @property CarbonImmutable $fecha
  * @property BigDecimal $monto_cotizado
  * @property BigDecimal $monto_trasladado

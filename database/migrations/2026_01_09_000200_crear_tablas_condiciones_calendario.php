@@ -187,6 +187,8 @@ return new class extends Migration
 
         DB::statement('ALTER TABLE creditos ADD CONSTRAINT creditos_version_condiciones_fk FOREIGN KEY (empresa_id, version_condiciones_vigente_id) REFERENCES versiones_condiciones_credito (empresa_id, id)');
         DB::statement('ALTER TABLE creditos ADD CONSTRAINT creditos_calendario_vigente_fk FOREIGN KEY (empresa_id, calendario_vigente_id) REFERENCES calendarios_pago (empresa_id, id)');
+        // UPDATE frecuente de la misma fila (aplicación de pagos, devengo): espacio para HOT updates (docs/rendimiento.md).
+        DB::statement('ALTER TABLE cuotas SET (fillfactor = 85)');
     }
 
     public function down(): void

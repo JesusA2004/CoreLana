@@ -295,6 +295,7 @@ final class ServicioPagos
             'canal' => $s->canal,
             'origen_offline_uuid' => $s->origenOfflineUuid !== null ? strtolower($s->origenOfflineUuid) : null,
             'dispositivo_id' => $s->dispositivoId,
+            'folio_ticket' => $s->folioTicket !== null && $s->folioTicket !== '' ? mb_substr($s->folioTicket, 0, 80) : null,
             'cuenta_bancaria_id' => $cuentaBancariaId,
             'movimiento_bancario_id' => $s->movimientoBancarioId,
             'referencia' => $s->referencia !== null ? mb_substr($s->referencia, 0, 60) : null,

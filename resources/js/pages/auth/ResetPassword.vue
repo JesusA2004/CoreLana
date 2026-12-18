@@ -1,18 +1,19 @@
 <script setup lang="ts">
-import { Form, Head } from '@inertiajs/vue3';
-import { ref } from 'vue';
-import InputError from '@/components/InputError.vue';
-import PasswordInput from '@/components/PasswordInput.vue';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import { Spinner } from '@/components/ui/spinner';
-import { update } from '@/routes/password';
+import { Head, router } from '@inertiajs/vue3';
+import { LockKeyhole, Mail } from '@lucide/vue';
+import { ref, useTemplateRef } from 'vue';
+import BotonAcceso from '@/components/acceso/BotonAcceso.vue';
+import CampoAcceso from '@/components/acceso/CampoAcceso.vue';
+import { useFormularioAcceso } from '@/composables/useFormularioAcceso';
+import { LIMITES, validarConfirmacion, validarContrasena } from '@/lib/acceso';
+import { login } from '@/routes';
 
 defineOptions({
     layout: {
-        title: 'Reset password',
-        description: 'Please enter your new password below',
+        title: 'Crea tu contraseña nueva',
+        description: 'Usa al menos 8 caracteres.',
+        lado: 'derecha',
+        titular: 'Una contraseña nueva, el mismo control.',
     },
 });
 
@@ -22,69 +23,86 @@ const props = defineProps<{
     passwordRules: string;
 }>();
 
-const inputEmail = ref(props.email);
+const formulario = useFormularioAcceso({
+    ruta: '/reset-password',
+    datos: { token: props.token, email: props.email, password: '', password_confirmation: '' },
+    validadores: {
+        password: (d) => validarContrasena(d.password),
+        password_confirmation: (d) => validarConfirmacion(d.password, d.password_confirmation),
+    },
+    etiquetas: { email: 'correo electrónico', password: 'contraseña nueva', password_confirmation: 'confirmación' },
+    orden: ['password', 'password_confirmation'],
+});
+const { datos, errores, enviando, aviso, bloqueo } = formulario;
+const confirmacionValida = formulario.esValido('password_confirmation');
+const campoContrasena = useTemplateRef('campoContrasena');
+const campoConfirmacion = useTemplateRef('campoConfirmacion');
+const exito = ref(false);
+const sacudir = ref(false);
+
+async function guardar(): Promise<void> {
+    const r = await formulario.enviar();
+
+    if (r !== null) {
+        exito.value = true;
+        window.setTimeout(() => router.visit(login(), { replace: true }), 700);
+
+        return;
+    }
+
+    if (formulario.primerError.value === 'password_confirmation') {
+        campoConfirmacion.value?.focus();
+    } else {
+        campoContrasena.value?.focus();
+    }
+
+    sacudir.value = false;
+    requestAnimationFrame(() => (sacudir.value = true));
+}
 </script>
 
 <template>
-    <Head title="Reset password" />
+    <Head title="Restablecer contraseña" />
 
-    <Form
-        v-bind="update.form()"
-        :transform="(data) => ({ ...data, token, email })"
-        :reset-on-success="['password', 'password_confirmation']"
-        v-slot="{ errors, processing }"
-    >
-        <div class="grid gap-6">
-            <div class="grid gap-2">
-                <Label for="email">Email</Label>
-                <Input
-                    id="email"
-                    type="email"
-                    name="email"
-                    autocomplete="email"
-                    v-model="inputEmail"
-                    class="mt-1 block w-full"
-                    readonly
-                />
-                <InputError :message="errors.email" class="mt-2" />
-            </div>
-
-            <div class="grid gap-2">
-                <Label for="password">Password</Label>
-                <PasswordInput
-                    id="password"
-                    name="password"
-                    autocomplete="new-password"
-                    class="mt-1 block w-full"
-                    autofocus
-                    placeholder="Password"
-                    :passwordrules="passwordRules"
-                />
-                <InputError :message="errors.password" />
-            </div>
-
-            <div class="grid gap-2">
-                <Label for="password_confirmation"> Confirm password </Label>
-                <PasswordInput
-                    id="password_confirmation"
-                    name="password_confirmation"
-                    autocomplete="new-password"
-                    class="mt-1 block w-full"
-                    placeholder="Confirm password"
-                    :passwordrules="passwordRules"
-                />
-                <InputError :message="errors.password_confirmation" />
-            </div>
-
-            <Button
-                type="submit"
-                class="mt-4 w-full"
-                :disabled="processing"
-                data-test="reset-password-button"
-            >
-                <Spinner v-if="processing" />
-                Reset password
-            </Button>
+    <form class="flex flex-col gap-5" :class="sacudir && 'sacudir'" novalidate @submit.prevent="guardar" @animationend.self="sacudir = false">
+        <CampoAcceso v-model="datos.email" etiqueta="Correo electrónico" nombre="email" tipo="email" :icono="Mail" autocompletar="email" solo-lectura :error="errores.email" />
+        <CampoAcceso
+            ref="campoContrasena"
+            v-model="datos.password"
+            etiqueta="Contraseña nueva"
+            nombre="password"
+            tipo="password"
+            :icono="LockKeyhole"
+            autocompletar="new-password"
+            :maximo="LIMITES.contrasenaMax"
+            enfocar
+            :reglas="passwordRules"
+            :error="errores.password"
+            @blur="formulario.alSalir('password')"
+            @update:model-value="formulario.alEscribir('password')"
+        />
+        <CampoAcceso
+            ref="campoConfirmacion"
+            v-model="datos.password_confirmation"
+            etiqueta="Confirma la contraseña"
+            nombre="password_confirmation"
+            tipo="password"
+            :icono="LockKeyhole"
+            autocompletar="new-password"
+            :maximo="LIMITES.contrasenaMax"
+            :error="errores.password_confirmation"
+            :valido="confirmacionValida"
+            @blur="formulario.alSalir('password_confirmation')"
+            @update:model-value="formulario.alEscribir('password_confirmation')"
+        />
+        <div class="flex flex-col gap-3 pt-2">
+            <BotonAcceso :procesando="enviando" :exito="exito" :bloqueado="bloqueo.activo.value" texto-procesando="Guardando…" data-test="reset-password-button">
+                Guardar contraseña
+                <template #bloqueado>Espera {{ bloqueo.texto.value }}</template>
+            </BotonAcceso>
+            <Transition name="desvanecer">
+                <p v-if="aviso" class="text-center text-sm text-(--acceso-error)" role="alert">{{ aviso }}</p>
+            </Transition>
         </div>
-    </Form>
+    </form>
 </template>

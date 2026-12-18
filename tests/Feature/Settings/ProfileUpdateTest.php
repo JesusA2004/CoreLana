@@ -91,21 +91,15 @@ test('email verification status is unchanged when the email address is unchanged
     expect($user->refresh()->email_verified_at)->not->toBeNull();
 });
 
-test('user can delete their account', function () {
+test('el personal no puede borrar su propia cuenta desde el perfil (la baja es por Seguridad)', function () {
     $user = User::factory()->create();
 
-    $response = $this
-        ->actingAs($user)
-        ->delete(route('profile.destroy'), [
-            'password' => 'password',
-        ]);
+    $this->actingAs($user)->delete(route('profile.destroy'), ['password' => 'password'])->assertForbidden();
+    $this->actingAs($user)->deleteJson(route('profile.destroy'), ['password' => 'password'])->assertForbidden()
+        ->assertSee('pide a tu administrador', false);
 
-    $response
-        ->assertSessionHasNoErrors()
-        ->assertRedirect(route('home'));
-
-    $this->assertGuest();
-    expect($user->fresh())->toBeNull();
+    $this->assertAuthenticatedAs($user);
+    expect($user->fresh())->not->toBeNull();
 });
 
 test('correct password must be provided to delete account', function () {

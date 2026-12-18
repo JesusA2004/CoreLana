@@ -8,7 +8,6 @@ use App\Http\Requests\Settings\ProfileUpdateRequest;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -44,19 +43,12 @@ class ProfileController extends Controller
     }
 
     /**
-     * Delete the user's profile.
+     * Borrar la propia cuenta está deshabilitado: una cuenta del personal no se elimina desde el perfil.
+     * La baja pasa por Seguridad (DarDeBajaUsuario: revoca cajas, dispositivos, tokens y deja la cartera
+     * pendiente de traspaso, con auditoría). La ruta se conserva para que la UI reciba un 403 claro.
      */
-    public function destroy(ProfileDeleteRequest $request): RedirectResponse
+    public function destroy(ProfileDeleteRequest $request): never
     {
-        $user = $request->user();
-
-        Auth::logout();
-
-        $user->delete();
-
-        $request->session()->invalidate();
-        $request->session()->regenerateToken();
-
-        return redirect('/');
+        abort(403, 'Tu cuenta no se puede eliminar desde aquí. Si ya no vas a usar el sistema, pide a tu administrador que te dé de baja.');
     }
 }

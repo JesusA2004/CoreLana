@@ -149,7 +149,7 @@ final class ServicioTitulares
      *
      * @return list<int>
      */
-    private function administradores(int $empresaId): array
+    public function administradores(int $empresaId): array
     {
         $rolId = DB::table('roles')->where('empresa_id', $empresaId)->where('name', self::ROL_ADMINISTRADOR)->value('id');
 

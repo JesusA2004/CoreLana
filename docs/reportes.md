@@ -113,6 +113,26 @@ Schedule::command('corelana:reportes:particiones --meses=3')->monthlyOn(1, '01:0
 Schedule::command('corelana:cortes:cerrar --tipo=cartera,cobranza')->dailyAt('00:30')->withoutOverlapping()->onOneServer();
 ```
 
+## 6.1 Tablero de inicio y búsqueda global
+
+- `GET /api/v1/reportes/tablero` (`TableroIndicadores`): indicadores en vivo. Cada sección aparece solo con
+  el permiso de consulta de su dominio y se limita a las sucursales del ámbito del usuario para ese permiso:
+  `cartera` (`creditos.credito.ver`: saldo vigente/vencido, índice de morosidad, `mora_por_tramo` con
+  `saldos_credito.tramo_mora`), `colocacion` (`desembolsos.desembolso.ver`: créditos con `fecha_desembolso`
+  en el periodo), `cobranza` (`pagos.pago.ver`: pagos no reversados del día y del periodo; `meta` con la
+  efectividad de `ServicioMetas` si además hay `cobranza.efectividad.ver_equipo`), `cajas` (`caja.caja.ver`:
+  sesiones abiertas/en corte/pendientes de entrega/continuidad y entregas pendientes) y `revisiones`
+  (bandeja visible del usuario: abiertos y vencidos). Periodo = periodo de cobranza vigente o el mes natural.
+  Sin fórmulas propias: suma columnas que calcula el dominio dueño. Caché de 60 s con llave
+  `empresas:{id}:tablero:<hash del ámbito por sección + fecha + periodo>` (la bandeja no se cachea).
+  Sin ninguna sección → 403.
+- `GET /api/v1/busqueda?q=` (`BusquedaGlobal`, 2–100 caracteres): grupos `credito` (`creditos.credito.ver`:
+  número de contrato exacto o prefijo, contrato de origen exacto o uuid; índices `creditos_numero_prefijo_idx`
+  y `creditos_numero_trgm`) y `cliente` (`personas.cliente.buscar`: nombre normalizado con trigram sobre
+  `personas.nombre_completo_busqueda`). Cada resultado: `tipo`, `uuid`, `etiqueta`, `subetiqueta`, `estado`,
+  `url` (pantalla) y `api`. Nunca se descifra PII ni se devuelven CURP/RFC/teléfono. Ámbito por sucursal
+  del crédito / del cliente. Sin ningún grupo permitido → 403.
+
 ## 7. Permisos
 `app/Dominios/Reportes/Permisos.php` define un permiso por acción:
 - calendario, periodo, corte, snapshot, kpi, equivalencia y vista;

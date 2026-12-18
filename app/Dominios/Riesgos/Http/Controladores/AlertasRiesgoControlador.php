@@ -9,6 +9,7 @@ use App\Dominios\Riesgos\Enums\TipoAlertaRiesgo;
 use App\Dominios\Riesgos\Modelos\AlertaRiesgo;
 use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\GeneradorAlertasRiesgo;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -29,10 +30,7 @@ final class AlertasRiesgoControlador extends ControladorRiesgos
             ->when($f['tipo'] ?? null, fn ($q, $v) => $q->where('tipo', $v))
             ->orderByDesc('id')->cursorPaginate($this->porPagina($request));
 
-        return response()->json([
-            'data' => PrecargaUuids::lista($pagina->items(), ['persona_id' => 'personas'], fn (AlertaRiesgo $a) => Presentador::alerta($a)),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, PrecargaUuids::lista($pagina->items(), ['persona_id' => 'personas'], fn (AlertaRiesgo $a) => Presentador::alerta($a))));
     }
 
     public function atender(Request $request, string $alerta, GeneradorAlertasRiesgo $servicio): JsonResponse

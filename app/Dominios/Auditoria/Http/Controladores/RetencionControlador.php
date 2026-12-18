@@ -7,6 +7,7 @@ namespace App\Dominios\Auditoria\Http\Controladores;
 use App\Dominios\Auditoria\Permisos;
 use App\Dominios\Seguridad\Excepciones\ExcepcionApi;
 use App\Models\User;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Auditoria\ArchivadorAuditoria;
 use App\Nucleo\Auditoria\ParticionesAuditoria;
 use App\Nucleo\Retencion\EjecutorRetencion;
@@ -53,29 +54,26 @@ final class RetencionControlador
             ->orderByDesc('r.id')
             ->cursorPaginate((int) ($datos['por_pagina'] ?? 25));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (stdClass $r) => [
-                'uuid' => $r->uuid,
-                'tabla' => $r->tabla,
-                'politica' => $r->politica,
-                'accion' => $r->accion,
-                'modo' => $r->modo,
-                'resultado' => $r->resultado,
-                'filas_candidatas' => (int) $r->filas_candidatas,
-                'filas_eliminadas' => (int) $r->filas_eliminadas,
-                'filas_archivadas' => (int) $r->filas_archivadas,
-                'lotes' => (int) $r->lotes,
-                'desde' => $r->desde,
-                'hasta' => $r->hasta,
-                'duracion_ms' => (int) $r->duracion_ms,
-                'archivo' => $r->archivo,
-                'hash_sha256' => $r->hash_sha256,
-                'error' => $r->error,
-                'ejecutado_por' => $r->usuario_uuid,
-                'ejecutado_en' => $r->ejecutado_en,
-            ])->all(),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, collect($pagina->items())->map(fn (stdClass $r) => [
+            'uuid' => $r->uuid,
+            'tabla' => $r->tabla,
+            'politica' => $r->politica,
+            'accion' => $r->accion,
+            'modo' => $r->modo,
+            'resultado' => $r->resultado,
+            'filas_candidatas' => (int) $r->filas_candidatas,
+            'filas_eliminadas' => (int) $r->filas_eliminadas,
+            'filas_archivadas' => (int) $r->filas_archivadas,
+            'lotes' => (int) $r->lotes,
+            'desde' => $r->desde,
+            'hasta' => $r->hasta,
+            'duracion_ms' => (int) $r->duracion_ms,
+            'archivo' => $r->archivo,
+            'hash_sha256' => $r->hash_sha256,
+            'error' => $r->error,
+            'ejecutado_por' => $r->usuario_uuid,
+            'ejecutado_en' => $r->ejecutado_en,
+        ])->all()));
     }
 
     public function politicas(Request $request, EjecutorRetencion $ejecutor, ParticionesAuditoria $particiones): JsonResponse

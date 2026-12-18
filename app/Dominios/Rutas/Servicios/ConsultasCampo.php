@@ -21,7 +21,10 @@ use Illuminate\Support\Facades\DB;
  */
 final class ConsultasCampo
 {
-    public function __construct(private readonly ContextoEmpresa $contexto) {}
+    public function __construct(
+        private readonly ContextoEmpresa $contexto,
+        private readonly ServicioRastreo $rastreo,
+    ) {}
 
     /**
      * Restringe una consulta con columnas sucursal_id / nodo_id al alcance organizacional.
@@ -56,15 +59,20 @@ final class ConsultasCampo
      */
     public function posicionesEnVivo(AlcanceUsuario $alcance, ?int $sucursalId = null): array
     {
+        $ahora = CarbonImmutable::now();
+        $empresaId = $this->contexto->idRequerido();
         $consulta = JornadaCampo::query()
             ->join('users as u', 'u.id', '=', 'jornadas_campo.usuario_id')
             ->join('rutas as r', 'r.id', '=', 'jornadas_campo.ruta_id')
+            ->leftJoin('ultimas_posiciones_rastreo as up', fn ($j) => $j->on('up.empresa_id', '=', 'jornadas_campo.empresa_id')
+                ->on('up.usuario_id', '=', 'jornadas_campo.usuario_id')->on('up.jornada_id', '=', 'jornadas_campo.id'))
             ->where('jornadas_campo.estado', EstadoJornada::Abierta->value)
             ->whereNotNull('jornadas_campo.ultimo_punto')
             ->when($sucursalId !== null, fn ($q) => $q->where('jornadas_campo.sucursal_id', $sucursalId))
             ->select([
                 'jornadas_campo.uuid', 'jornadas_campo.inicio_en', 'jornadas_campo.ultimo_punto_en', 'jornadas_campo.ultimo_punto_precision_metros',
                 'jornadas_campo.estado_geocerca', 'u.uuid as gestor_uuid', 'u.name as gestor_nombre', 'r.uuid as ruta_uuid', 'r.clave as ruta_clave',
+                'up.estado_app', 'up.ultima_comunicacion_en',
             ])
             ->selectRaw('ST_Y(jornadas_campo.ultimo_punto::geometry) AS latitud, ST_X(jornadas_campo.ultimo_punto::geometry) AS longitud')
             ->orderBy('jornadas_campo.id');
@@ -80,6 +88,9 @@ final class ConsultasCampo
             'precision_metros' => $f->ultimo_punto_precision_metros,
             'capturado_en' => CarbonImmutable::parse((string) $f->ultimo_punto_en)->toIso8601String(),
             'estado_geocerca' => $f->estado_geocerca,
+            'estado_app' => $f->estado_app,
+            'frescura' => $this->rastreo->frescura($empresaId, CarbonImmutable::parse((string) $f->ultimo_punto_en), $ahora),
+            'ultima_comunicacion_en' => $f->ultima_comunicacion_en === null ? null : CarbonImmutable::parse((string) $f->ultima_comunicacion_en)->toIso8601String(),
             'inicio_en' => CarbonImmutable::parse((string) $f->inicio_en)->toIso8601String(),
         ])->all());
     }

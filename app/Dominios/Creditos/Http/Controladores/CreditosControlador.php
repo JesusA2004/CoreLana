@@ -19,6 +19,7 @@ use App\Dominios\Creditos\Permisos;
 use App\Dominios\Creditos\Servicios\FechaNegocio;
 use App\Dominios\Creditos\Servicios\ServicioCartera;
 use App\Dominios\Creditos\Servicios\ServicioCredito;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Dinero\Decimal;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -64,10 +65,7 @@ final class CreditosControlador extends ControladorCreditos
         }
         $pagina = $q->cursorPaginate((int) ($f['por_pagina'] ?? 50));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (Credito $c) => PresentadorCredito::credito($c))->all(),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode(), 'anterior' => $pagina->previousCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, collect($pagina->items())->map(fn (Credito $c) => PresentadorCredito::credito($c))->all()));
     }
 
     public function show(Request $request, string $credito): JsonResponse
@@ -103,10 +101,7 @@ final class CreditosControlador extends ControladorCreditos
         $pagina = MovimientoCredito::query()->with('detalles')->where('credito_id', $c->id)->orderByDesc('id')
             ->cursorPaginate(min(200, max(1, (int) $request->query('por_pagina', '50'))));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (MovimientoCredito $m) => PresentadorCredito::movimiento($m))->all(),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, collect($pagina->items())->map(fn (MovimientoCredito $m) => PresentadorCredito::movimiento($m))->all()));
     }
 
     public function estadoCuenta(Request $request, string $credito): JsonResponse

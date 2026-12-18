@@ -108,7 +108,11 @@ el `SET` de sesión se omite: configurar en el rol, p. ej.
 
 Tablas con UPDATE frecuente de la misma fila: `saldos_credito`, `sesiones_caja`, `cajas`
 (`sesion_vigente_id`), `secuencias_folios`, `eventos_outbox` (`publicado_en`, intentos), `jornadas_campo`
-(contadores), `claves_idempotencia`. Recomendación (aplicar en la migración del dominio dueño):
+(contadores), `claves_idempotencia`. **Aplicado** en la migración original de cada dominio dueño
+(Núcleo `2026_01_01_000100`, Contabilidad `2026_01_06_000100`, Créditos `2026_01_09_000200/300/400`,
+Caja `2026_01_11_000100`, Rutas `2026_01_13_000200`) y verificado por
+`tests/Feature/Nucleo/AlmacenamientoTablasTest.php`. Además: `saldos_credito_conceptos` (fillfactor 85),
+`cuotas` (85), `cajas` (90), `claves_idempotencia` (scale 0.01, threshold 1000):
 
 ```sql
 -- Deja espacio libre en cada página para actualizaciones HOT (sin tocar índices).
@@ -120,8 +124,10 @@ ALTER TABLE jornadas_campo   SET (fillfactor = 85);
 ```
 
 - No indexar columnas que cambian en cada actualización (rompe HOT): p. ej. `ultimo_punto_en`, contadores.
-- Tablas de solo inserción (bitácora, movimientos, partidas): `autovacuum_vacuum_insert_scale_factor`
-  bajo (0.05) para mantener el mapa de visibilidad y permitir index-only scans.
+- Tablas de solo inserción (`movimientos_credito`, `movimientos_caja`, `partidas_contables`; aplicado):
+  `autovacuum_vacuum_insert_scale_factor` bajo (0.05) para mantener el mapa de visibilidad y permitir
+  index-only scans. Las particionadas (`bitacoras_auditoria`, `puntos_rastreo`) no admiten parámetros de
+  almacenamiento en la tabla padre: se ajustan por partición o con la configuración global.
 - Global sugerido para producción: `autovacuum_max_workers = 5`, `autovacuum_naptime = 15s`,
   `autovacuum_vacuum_cost_limit = 2000`, `maintenance_work_mem = 1GB`.
 

@@ -8,6 +8,7 @@ use App\Dominios\Riesgos\Enums\EstadoCoincidencia;
 use App\Dominios\Riesgos\Modelos\CoincidenciaLista;
 use App\Dominios\Riesgos\Permisos;
 use App\Dominios\Riesgos\Servicios\RevisionCoincidencias;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -32,10 +33,7 @@ final class CoincidenciasControlador extends ControladorRiesgos
             ->when($personaId !== null, fn ($q) => $q->where('persona_id', $personaId))
             ->orderByDesc('similitud')->orderByDesc('id')->cursorPaginate($this->porPagina($request));
 
-        return response()->json([
-            'data' => PrecargaUuids::lista($pagina->items(), ['bloqueo_persona_id' => 'bloqueos_personas'], fn (CoincidenciaLista $c) => Presentador::coincidencia($c)),
-            'meta' => ['siguiente' => $pagina->nextCursor()?->encode()],
-        ]);
+        return response()->json(PaginaCursor::respuesta($pagina, PrecargaUuids::lista($pagina->items(), ['bloqueo_persona_id' => 'bloqueos_personas'], fn (CoincidenciaLista $c) => Presentador::coincidencia($c))));
     }
 
     public function show(Request $request, string $coincidencia): JsonResponse

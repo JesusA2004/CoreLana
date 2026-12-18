@@ -15,6 +15,7 @@ use App\Dominios\Rutas\Modelos\PuntoRuta;
 use App\Dominios\Rutas\Modelos\Ruta;
 use App\Models\User;
 use App\Nucleo\Auditoria\Auditoria;
+use App\Nucleo\Outbox\Outbox;
 use App\Nucleo\Tenancy\ContextoEmpresa;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
@@ -30,7 +31,11 @@ final class ServicioRutas
         private readonly ContextoEmpresa $contexto,
         private readonly Auditoria $auditoria,
         private readonly ConfiguracionRutas $config,
+        private readonly Outbox $outbox,
     ) {}
+
+    /** Gestor titular o suplente asignado a una ruta fuera de un plan de rotación (aviso push al gestor). */
+    public const EVENTO_GESTOR_ASIGNADO = 'rutas.gestor_asignado';
 
     /**
      * Crea o actualiza una ruta. $datos ya validado; claves opcionales en edición.
@@ -140,6 +145,18 @@ final class ServicioRutas
             $this->auditoria->registrar('rutas.ruta.gestor_asignado', $ruta, [$columna => $anterior], [$columna => $gestor?->id], [
                 'rol' => $rol->value, 'motivo' => $motivo, 'vigente_desde' => $desde->toIso8601String(), 'plan_rotacion_id' => $planRotacionId,
             ]);
+
+            // La rotación emite su propio evento (rutas.rotacion_ejecutada) con todos los movimientos.
+            if ($gestor !== null && $planRotacionId === null) {
+                $this->outbox->registrar(self::EVENTO_GESTOR_ASIGNADO, 'ruta', $ruta->id, [
+                    'version' => 1,
+                    'ruta_uuid' => $ruta->uuid,
+                    'ruta_clave' => $ruta->clave,
+                    'rol' => $rol->value,
+                    'gestor_uuid' => $gestor->uuid,
+                    'vigente_desde' => $desde->toIso8601String(),
+                ]);
+            }
 
             return $ruta;
         });
@@ -254,7 +271,30 @@ final class ServicioRutas
             return [];
         }
 
-        return self::advertenciasConEncargado($ruta, DB::table('cajas')->where('id', $ruta->caja_id)->value('responsable_usuario_id'));
+        return self::advertenciasConEncargado($ruta, self::encargadosCaja([(int) $ruta->caja_id])[(int) $ruta->caja_id] ?? null);
+    }
+
+    /**
+     * Encargado vigente de cada caja (historial asignaciones_caja de Caja; si no hay, el responsable declarado).
+     *
+     * @param  list<int>  $cajas
+     * @return array<int, int|null>
+     */
+    public static function encargadosCaja(array $cajas): array
+    {
+        if ($cajas === []) {
+            return [];
+        }
+        $vigentes = DB::table('asignaciones_caja')->whereIn('caja_id', $cajas)->where('rol', 'encargado')->whereNull('vigente_hasta')
+            ->pluck('usuario_id', 'caja_id')->all();
+        $responsables = DB::table('cajas')->whereIn('id', $cajas)->pluck('responsable_usuario_id', 'id')->all();
+        $r = [];
+        foreach ($cajas as $id) {
+            $u = $vigentes[$id] ?? $responsables[$id] ?? null;
+            $r[$id] = $u === null ? null : (int) $u;
+        }
+
+        return $r;
     }
 
     /**

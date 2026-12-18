@@ -20,6 +20,8 @@ enum TipoMovimientoCredito: string
     /** Aplicación de saldo a favor a cuotas exigibles (clase SALDO_FAVOR; no es dinero nuevo). */
     case AplicacionSaldoAFavor = 'aplicacion_saldo';
     case Reverso = 'reverso';
+    /** Saldo inicial de un crédito migrado (clase MIGRACION), uno por concepto (docs/creditos.md «Créditos migrados»). */
+    case SaldoInicialMigracion = 'saldo_inicial_migracion';
 
     public function reversable(): bool
     {

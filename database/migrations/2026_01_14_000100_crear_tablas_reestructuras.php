@@ -213,7 +213,7 @@ return new class extends Migration
             $table->unsignedBigInteger('credito_origen_id');
             $table->unsignedBigInteger('credito_destino_id');
             $table->string('tipo', 20);
-            $table->unsignedBigInteger('solicitud_reestructura_id');
+            $table->unsignedBigInteger('solicitud_reestructura_id')->nullable()->comment('NULL = renovación/refinanciamiento originado en Originación y liquidado por Desembolsos');
             $table->date('fecha');
             $table->decimal('monto_cotizado', 24, 2)->comment('Liquidación cotizada a la fecha (0 en reestructura del mismo crédito)');
             $table->decimal('monto_trasladado', 24, 2)->default(0)->comment('Reestructura: capital + capitalizado que pasa a la nueva versión');
@@ -229,9 +229,11 @@ return new class extends Migration
             $table->foreign(['empresa_id', 'credito_destino_id'])->references(['empresa_id', 'id'])->on('creditos')->restrictOnDelete();
             $table->foreign(['empresa_id', 'solicitud_reestructura_id'])->references(['empresa_id', 'id'])->on('solicitudes_reestructura')->restrictOnDelete();
         });
+        DB::statement('CREATE UNIQUE INDEX relaciones_creditos_directa_uq ON relaciones_creditos (empresa_id, credito_origen_id, credito_destino_id) WHERE solicitud_reestructura_id IS NULL');
         DB::statement("ALTER TABLE relaciones_creditos ADD CONSTRAINT relaciones_creditos_chk CHECK (
             tipo IN ('renovacion','reestructura','refinanciamiento','unificacion')
             AND ((tipo = 'reestructura') = (credito_origen_id = credito_destino_id))
+            AND (solicitud_reestructura_id IS NOT NULL OR tipo <> 'reestructura')
             AND monto_cotizado >= 0 AND monto_trasladado >= 0 AND (monto_liquidado IS NULL OR monto_liquidado > 0))");
         DB::unprepared(<<<'SQL'
             CREATE OR REPLACE FUNCTION reestructuras_proteger_relacion() RETURNS trigger

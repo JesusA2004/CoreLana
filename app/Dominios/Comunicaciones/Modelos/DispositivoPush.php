@@ -25,6 +25,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string $token_hash
  * @property PlataformaPush $plataforma
  * @property AppMovil $app
+ * @property string|null $identificador_dispositivo
+ * @property string|null $version_app
  * @property bool $activo
  * @property CarbonImmutable $ultima_actualizacion
  * @property CarbonImmutable|null $desactivado_en

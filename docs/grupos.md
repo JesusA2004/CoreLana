@@ -11,8 +11,8 @@ pruebas `tests/Feature/Grupos`, `tests/Unit/Grupos`. Paridad Lendus: columnas **
 | `politicas_integrantes_grupo` | Mínimo/máximo de integrantes por `tipo_producto` (y opcionalmente producto) + `permite_multiples_grupos`. |
 | `grupos_solidarios` | `clave` (folio `GS-000001`), nombre, `sucursal_id`/`nodo_id` (FK compuestas por empresa), producto, `promotor_usuario_id`, `coordinador_usuario_id`, `dia_reunion` (ISO 1–7), `hora_reunion`, `lugar_reunion`, `domicilio_reunion_id`, `ubicacion_reunion geography(Point,4326)` (GiST), `ciclo_actual`, `estado`, `fecha_formacion`/`fecha_disolucion`, banderas `garantia_solidaria` / `garantia_cruzada`. |
 | `integrantes_grupo` | Persona (+ cliente si existe), `cargo` (presidenta, tesorera, secretaria, integrante), alta/baja con motivo, `ciclo_ingreso`/`ciclo_baja`, `garante_solidario`. Únicos parciales: **una membresía activa por persona en el grupo**; un titular por cargo directivo activo. |
-| `ciclos_grupo` | Número, fechas, estado (abierto → cerrado/cancelado), producto, `solicitud_credito_id` y `credito_grupal_id` **sin FK** (Originación/Créditos). Único parcial: un ciclo abierto por grupo. |
-| `participaciones_ciclo` | Instantánea de integrantes al iniciar el ciclo, monto solicitado y `credito_id` individual (sin FK). |
+| `ciclos_grupo` | Número, fechas, estado (abierto → cerrado/cancelado), producto, `solicitud_credito_id` sin FK (Originación) y `credito_grupal_id` con FK compuesta `(empresa_id, credito_grupal_id)` → `creditos`. Único parcial: un ciclo abierto por grupo. |
+| `participaciones_ciclo` | Instantánea de integrantes al iniciar el ciclo, monto solicitado y `credito_id` individual (FK compuesta `(empresa_id, credito_id)` → `creditos`). |
 | `historial_estado_grupo` | Transiciones, inmutable. |
 
 H/M **no se almacenan**: `ServicioGrupos::conteoPorSexo()` / `conteosPorSexo([ids])` (una consulta) desde `personas_fisicas.sexo`.

@@ -6,6 +6,7 @@ use App\Dominios\Reportes\Http\Controladores\DescargasControlador;
 use App\Dominios\Reportes\Http\Controladores\EquivalenciasControlador;
 use App\Dominios\Reportes\Http\Controladores\KpiControlador;
 use App\Dominios\Reportes\Http\Controladores\SolicitudesControlador;
+use App\Dominios\Reportes\Http\Controladores\TableroControlador;
 use App\Dominios\Reportes\Http\Controladores\TiposControlador;
 use App\Dominios\Reportes\Http\Controladores\VistasControlador;
 use App\Dominios\Seguridad\Http\Middleware\EstablecerContextoEmpresa;
@@ -28,6 +29,9 @@ Route::prefix('reportes')->name('reportes.')->group(function () {
         Route::post('calendarios/{calendario}/generar', [CalendariosControlador::class, 'generar'])->whereUuid('calendario')->name('calendarios.generar');
         Route::get('calendarios/{calendario}/periodos', [CalendariosControlador::class, 'periodos'])->whereUuid('calendario')->name('calendarios.periodos');
         Route::post('calendarios/{calendario}/periodos/{clave}/cerrar', [CalendariosControlador::class, 'cerrarPeriodo'])->whereUuid('calendario')->name('calendarios.cerrar_periodo');
+
+        // Tablero de inicio: indicadores en vivo por ámbito (caché corta por empresa + ámbito).
+        Route::get('tablero', [TableroControlador::class, 'indicadores'])->middleware('throttle:60,1')->name('tablero');
 
         Route::get('cortes', [CortesControlador::class, 'index'])->name('cortes.index');
         Route::post('cortes/cerrar', [CortesControlador::class, 'cerrar'])->name('cortes.cerrar');
@@ -62,3 +66,7 @@ Route::prefix('reportes')->name('reportes.')->group(function () {
         Route::post('solicitudes/{solicitud}/enlace', [SolicitudesControlador::class, 'enlace'])->whereUuid('solicitud')->name('solicitudes.enlace');
     });
 });
+
+// Búsqueda global (paleta de comandos): /api/v1/busqueda?q=, nombre api.v1.busqueda.
+Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class, 'throttle:120,1'])
+    ->get('busqueda', [TableroControlador::class, 'buscar'])->name('busqueda');

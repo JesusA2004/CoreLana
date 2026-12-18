@@ -17,6 +17,14 @@ use Illuminate\Support\Facades\Route;
 | Solo uuid en URLs. Cada acción verifica su permiso con el Autorizador.
 */
 
+// Contrato de las apps móviles (gestor y cliente): registro y baja del token FCM del equipo.
+Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class, 'throttle:30,1'])
+    ->prefix('dispositivos/push')->name('dispositivos_push.')
+    ->group(function () {
+        Route::post('/', [DispositivosPushControlador::class, 'registrarApp'])->name('registrar');
+        Route::delete('/', [DispositivosPushControlador::class, 'eliminarApp'])->name('eliminar');
+    });
+
 Route::middleware(['auth:sanctum', EstablecerContextoEmpresa::class])
     ->prefix('comunicaciones')->name('comunicaciones.')
     ->group(function () {

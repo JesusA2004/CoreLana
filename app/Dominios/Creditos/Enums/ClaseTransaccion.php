@@ -20,6 +20,8 @@ enum ClaseTransaccion: string
     case Reverso = 'REVERSO';
     /** Aplicación de saldo a favor ya recibido (no cuenta como recuperación: el dinero ya contó como PAGO). */
     case SaldoAFavor = 'SALDO_FAVOR';
+    /** Saldo inicial de un crédito migrado desde el sistema anterior (no es dinero: no cuenta como pago ni recuperación). */
+    case Migracion = 'MIGRACION';
 
     /** Clases admitidas por aplicarPago (afectan «pagado»). */
     public function aplicaComoPago(): bool

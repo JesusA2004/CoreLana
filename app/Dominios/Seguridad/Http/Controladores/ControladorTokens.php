@@ -8,11 +8,13 @@ use App\Dominios\Organizacion\Modelos\Dispositivo;
 use App\Dominios\Organizacion\Modelos\Empresa;
 use App\Dominios\Seguridad\Enums\EstadoSesion;
 use App\Dominios\Seguridad\Excepciones\ExcepcionApi;
+use App\Dominios\Seguridad\Http\ErroresApi;
 use App\Dominios\Seguridad\Http\Recursos\RecursoEmpresaResumen;
 use App\Dominios\Seguridad\Http\Solicitudes\SolicitudCambiarEmpresa;
 use App\Dominios\Seguridad\Http\Solicitudes\SolicitudEmitirToken;
 use App\Dominios\Seguridad\Servicios\AccesoEmpresas;
 use App\Dominios\Seguridad\Servicios\EmisorTokens;
+use App\Dominios\Seguridad\Servicios\GuardiaInicioSesion;
 use App\Dominios\Seguridad\Servicios\ServicioSesiones;
 use App\Models\User;
 use App\Nucleo\Auditoria\Auditoria;
@@ -20,9 +22,6 @@ use App\Nucleo\Tenancy\ContextoEmpresa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\RateLimiter;
-use Illuminate\Support\Str;
 use Laravel\Sanctum\NewAccessToken;
 use Laravel\Sanctum\PersonalAccessToken;
 
@@ -31,39 +30,34 @@ use Laravel\Sanctum\PersonalAccessToken;
  */
 final class ControladorTokens
 {
-    public const INTENTOS_POR_MINUTO = 5;
-
     public function __construct(
         private readonly EmisorTokens $emisor,
         private readonly AccesoEmpresas $acceso,
         private readonly Auditoria $auditoria,
         private readonly ContextoEmpresa $contexto,
         private readonly ServicioSesiones $sesiones,
+        private readonly GuardiaInicioSesion $guardia,
     ) {}
 
+    /**
+     * Los límites 5/min por correo+IP y 20/min por IP los aplica la ruta (throttle:login-api); aquí:
+     * bloqueo temporal de la cuenta (sin consultas) y verificación con mensaje único. Una cuenta
+     * bloqueada o dada de baja recibe el mismo 401 que una contraseña equivocada.
+     */
     public function emitir(SolicitudEmitirToken $solicitud): JsonResponse
     {
-        $correo = Str::lower($solicitud->string('correo')->toString());
-        $llave = 'api-login:'.sha1($correo.'|'.$solicitud->ip());
+        $correo = $solicitud->string('correo')->toString();
+        $segundos = $this->guardia->segundosDeBloqueo($correo);
 
-        if (RateLimiter::tooManyAttempts($llave, self::INTENTOS_POR_MINUTO)) {
-            throw new ExcepcionApi(429, 'demasiados_intentos', 'Demasiados intentos de inicio de sesión.', [
-                'reintentar_en_segundos' => RateLimiter::availableIn($llave),
-            ]);
+        if ($segundos > 0) {
+            throw new ExcepcionApi(429, 'demasiados_intentos', ErroresApi::esperaDe($segundos),
+                ['reintentar_en_segundos' => $segundos], ['Retry-After' => $segundos]);
         }
 
-        /** @var User|null $usuario */
-        $usuario = User::query()->where('email', $correo)->first();
+        $usuario = $this->guardia->autenticar($correo, $solicitud->string('contrasena')->toString(), 'api');
 
-        if ($usuario === null || ! Hash::check($solicitud->string('contrasena')->toString(), $usuario->password)) {
-            RateLimiter::hit($llave, 60);
-            $this->auditoria->registrar('seguridad.autenticacion.fallida', null, null, null, ['correo_hash' => hash('sha256', $correo)]);
-
-            throw new ExcepcionApi(401, 'credenciales_invalidas', 'Correo o contraseña incorrectos.');
-        }
-
-        if ($usuario->estaBloqueado()) {
-            throw new ExcepcionApi(403, 'usuario_bloqueado', 'El usuario está bloqueado.');
+        if ($usuario === null) {
+            throw new ExcepcionApi(401, 'credenciales_invalidas', (string) __('auth.failed'));
         }
 
         $empresa = $this->resolverEmpresa($usuario, $solicitud->input('empresa'));
@@ -71,8 +65,6 @@ final class ControladorTokens
         /** @var array{identificador: string, plataforma: string, nombre?: string|null, modelo?: string|null, version_app?: string|null} $datos */
         $datos = $solicitud->validated('dispositivo');
         $resultado = $this->emisor->emitir($usuario, $empresa, $datos);
-
-        RateLimiter::clear($llave);
 
         return $this->respuestaToken($resultado['token'], $empresa, $resultado['dispositivo'], $usuario, 201);
     }

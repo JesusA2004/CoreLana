@@ -393,6 +393,17 @@ final class ServicioCartera
     // ------------------------------------------------------------------ eventos de otros dominios
 
     /** Baja de colaborador: su cartera (titular y volante) queda pendiente de traspaso. */
+    /**
+     * Créditos que el usuario aún tiene asignados como titular o volante temporal (cartera por traspasar).
+     * Lo usa Seguridad para exigir el traspaso antes de dar de baja a un colaborador.
+     */
+    public function creditosAsignadosA(int $usuarioId): int
+    {
+        return AsignacionCartera::query()->where('usuario_id', $usuarioId)->whereNull('vigente_hasta')
+            ->whereIn('rol', [RolAsignacionCartera::Titular->value, RolAsignacionCartera::VolanteTemporal->value])
+            ->distinct()->count('credito_id');
+    }
+
     public function marcarPendientePorBaja(int $usuarioId, string $motivo): int
     {
         return DB::transaction(function () use ($usuarioId, $motivo): int {

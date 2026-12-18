@@ -1,7 +1,6 @@
 <?php
 
 use App\Models\User;
-use Illuminate\Support\Facades\RateLimiter;
 
 test('login screen can be rendered', function () {
     $response = $this->get(route('login'));
@@ -45,12 +44,16 @@ test('users can logout', function () {
 test('users are rate limited', function () {
     $user = User::factory()->create();
 
-    RateLimiter::increment(md5('login'.implode('|', [$user->email, '127.0.0.1'])), amount: 5);
+    for ($i = 0; $i < 5; $i++) {
+        $this->post(route('login.store'), ['email' => $user->email, 'password' => 'wrong-password']);
+    }
 
+    // Formulario web (Inertia): regresa al formulario con el aviso en el correo y Retry-After.
     $response = $this->post(route('login.store'), [
         'email' => $user->email,
         'password' => 'wrong-password',
     ]);
 
-    $response->assertTooManyRequests();
+    $response->assertRedirect()->assertSessionHasErrors('email')->assertHeader('Retry-After');
+    $this->postJson(route('login.store'), ['email' => $user->email, 'password' => 'wrong-password'])->assertTooManyRequests();
 });

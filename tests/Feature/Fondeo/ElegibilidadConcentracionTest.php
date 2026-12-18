@@ -12,8 +12,12 @@ use App\Dominios\Fondeo\Servicios\AsignadorFuenteFondeo;
 use App\Dominios\Fondeo\Servicios\ServicioFuentesFondeo;
 use App\Dominios\Organizacion\Modelos\Sucursal;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
+use App\Nucleo\Tenancy\ContextoEmpresa;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Fondeo\Soporte\EscenarioFondeo as E;
+
+require_once __DIR__.'/../Creditos/Soporte/apoyo.php';
 
 beforeEach(function () {
     $this->empresa = E::empresa();
@@ -68,13 +72,15 @@ it('una fuente con pasivo sin línea vigente no es elegible; el capital propio n
 });
 
 it('calcula exposición y concentración por fuente y bloquea asignaciones que rebasan el porcentaje de cartera', function () {
+    // Créditos reales: asignaciones_cartera_fondeo.credito_id tiene FK compuesta a creditos.
+    [$c101, $c102, $c103, $c104] = creditosRealesEn($this, $this->empresa, 4);
     $f1 = fuenteConLinea(['clave' => 'F1', 'porcentaje_cartera_elegible' => '0.5']);
     $f2 = $this->fuentes->crear(['clave' => 'F2', 'nombre' => 'Propio', 'tipo' => 'capital_propio']);
     $ctx = fn (string $m, ?int $s = null) => new ContextoElegibilidad($this->productoA->id, $s ?? $this->sucursal1->id, $m, null, 'MXN', '2026-03-01');
 
-    $this->asignador->asignar(101, $f2, $ctx('50000.00'));
-    $this->asignador->asignar(102, $f1, $ctx('30000.00'));
-    $this->asignador->asignar(103, $f1, $ctx('20000.00', $this->sucursal2->id));
+    $this->asignador->asignar($c101, $f2, $ctx('50000.00'));
+    $this->asignador->asignar($c102, $f1, $ctx('30000.00'));
+    $this->asignador->asignar($c103, $f1, $ctx('20000.00', $this->sucursal2->id));
 
     $c1 = $this->asignador->concentracionDe($f1);
     expect((string) $c1->exposicion)->toBe('50000.00')
@@ -85,33 +91,34 @@ it('calcula exposición y concentración por fuente y bloquea asignaciones que r
         ->and((string) $this->asignador->carteraAsignadaTotal())->toBe('100000.00');
 
     // (50 000 + 10 000) / (100 000 + 10 000) = 0.5454… > 0.50
-    expect(fn () => $this->asignador->asignar(104, $f1, $ctx('10000.00')))
+    expect(fn () => $this->asignador->asignar($c104, $f1, $ctx('10000.00')))
         ->toThrow(fn (ErrorFondeo $e) => expect($e->codigo)->toBe('fondeo.credito_no_elegible')->and($e->detalles['motivos'])->toBe(['porcentaje_cartera']));
 
     // Un crédito solo puede tener una asignación activa; al liberarlo puede reasignarse.
-    expect(fn () => $this->asignador->asignar(102, $f2, $ctx('30000.00')))
+    expect(fn () => $this->asignador->asignar($c102, $f2, $ctx('30000.00')))
         ->toThrow(fn (ErrorFondeo $e) => expect($e->codigo)->toBe('fondeo.credito_ya_asignado'));
-    $asignacion = AsignacionCarteraFondeo::query()->where('credito_id', 102)->first();
+    $asignacion = AsignacionCarteraFondeo::query()->where('credito_id', $c102)->first();
     $this->asignador->liberar($asignacion, 'Crédito liquidado', null, '2026-03-02');
-    $this->asignador->asignar(102, $f2, $ctx('30000.00'));
+    $this->asignador->asignar($c102, $f2, $ctx('30000.00'));
 
-    expect($this->asignador->fuenteDeCredito(102)?->clave)->toBe('F2')
+    expect($this->asignador->fuenteDeCredito($c102)?->clave)->toBe('F2')
         ->and((string) $this->asignador->concentracionDe($f1)->exposicion)->toBe('20000.00')
         ->and(DB::table('eventos_outbox')->where('tipo', 'fondeo.cartera_asignada')->count())->toBe(4)
         ->and(DB::table('eventos_outbox')->where('tipo', 'fondeo.cartera_liberada')->count())->toBe(1);
 });
 
 it('respeta el límite de exposición y mide la cobertura de aforo con cartera en garantía', function () {
+    [$c201, $c301, $c302] = creditosRealesEn($this, $this->empresa, 3);
     $f = fuenteConLinea(['clave' => 'BANCA', 'limite_exposicion' => '100000.00', 'aforo' => '1.25']);
     $ctx = fn (string $m) => new ContextoElegibilidad(null, $this->sucursal1->id, $m, null, 'MXN', '2026-03-01');
 
-    $this->asignador->asignar(201, $f, $ctx('100000.00'));
+    $this->asignador->asignar($c201, $f, $ctx('100000.00'));
     expect(motivosDe($this->asignador->evaluar($ctx('0.01')), 'BANCA'))->toBe(['limite_exposicion']);
 
     $linea = LineaFondeo::query()->where('fuente_fondeo_id', $f->id)->firstOrFail();
     E::disponer($linea, '120000.00');
-    $this->asignador->asignar(301, $f, $ctx('100000.00'), TipoAsignacionCartera::Garantia);
-    $this->asignador->asignar(302, $f, $ctx('50000.00'), TipoAsignacionCartera::Garantia);
+    $this->asignador->asignar($c301, $f, $ctx('100000.00'), TipoAsignacionCartera::Garantia);
+    $this->asignador->asignar($c302, $f, $ctx('50000.00'), TipoAsignacionCartera::Garantia);
 
     $c = $this->asignador->concentracionDe($f);
     // 150 000 en garantía / 120 000 de pasivo = 1.25 ⇒ cumple el aforo de 125 %.
@@ -123,8 +130,9 @@ it('respeta el límite de exposición y mide la cobertura de aforo con cartera e
 });
 
 it('no cierra una fuente con cartera asignada y valida las transiciones de estado', function () {
+    [$c401] = creditosRealesEn($this, $this->empresa, 1);
     $f = fuenteConLinea(['clave' => 'CIERRE']);
-    $this->asignador->asignar(401, $f, new ContextoElegibilidad(null, null, '1000.00', null, 'MXN', '2026-03-01'));
+    $this->asignador->asignar($c401, $f, new ContextoElegibilidad(null, null, '1000.00', null, 'MXN', '2026-03-01'));
 
     expect(fn () => $this->fuentes->cambiarEstado($f, EstadoFuenteFondeo::Cerrada, 'Fin de contrato'))
         ->toThrow(fn (ErrorFondeo $e) => expect($e->codigo)->toBe('fondeo.fuente_con_saldos'));
@@ -133,4 +141,16 @@ it('no cierra una fuente con cartera asignada y valida las transiciones de estad
     $this->fuentes->cambiarEstado($vacia, EstadoFuenteFondeo::Cerrada, 'Fin de contrato');
     expect(fn () => $this->fuentes->cambiarEstado($vacia, EstadoFuenteFondeo::Activa, 'Reabrir'))
         ->toThrow(fn (ErrorFondeo $e) => expect($e->codigo)->toBe('fondeo.transicion_invalida'));
+});
+
+it('rechaza en PostgreSQL asignar un crédito inexistente o de otra empresa (FK compuesta)', function () {
+    $f = fuenteConLinea(['clave' => 'FK']);
+    $ctx = new ContextoElegibilidad(null, null, '1000.00', null, 'MXN', '2026-03-01');
+
+    expect(fn () => $this->asignador->asignar(999999999, $f, $ctx))->toThrow(QueryException::class);
+
+    $otra = E::empresa();
+    [$ajeno] = creditosRealesEn($this, $otra, 1);
+    app(ContextoEmpresa::class)->establecer($this->empresa->id);
+    expect(fn () => $this->asignador->asignar($ajeno, $f, $ctx))->toThrow(QueryException::class);
 });

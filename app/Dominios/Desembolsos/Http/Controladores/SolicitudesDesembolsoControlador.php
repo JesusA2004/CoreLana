@@ -15,6 +15,7 @@ use App\Dominios\Desembolsos\Servicios\ServicioDesembolsos;
 use App\Dominios\Desembolsos\Servicios\ServicioDispersion;
 use App\Dominios\Desembolsos\Servicios\ServicioSolicitudesDesembolso;
 use App\Dominios\Organizacion\Modelos\Sucursal;
+use App\Nucleo\Api\Paginacion\PaginaCursor;
 use App\Nucleo\Auditoria\Auditoria;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -50,10 +51,7 @@ final class SolicitudesDesembolsoControlador extends ControladorDesembolsos
             ->orderByDesc('id')
             ->cursorPaginate((int) ($f['por_pagina'] ?? 25));
 
-        return response()->json([
-            'data' => collect($pagina->items())->map(fn (SolicitudDesembolso $s) => PresentadorDesembolsos::solicitud($s))->all(),
-            'siguiente' => $pagina->nextCursor()?->encode(),
-        ]);
+        return response()->json(PaginaCursor::conAliasRaiz($pagina, collect($pagina->items())->map(fn (SolicitudDesembolso $s) => PresentadorDesembolsos::solicitud($s))->all()));
     }
 
     public function show(Request $request, string $solicitud): JsonResponse

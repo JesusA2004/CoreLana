@@ -69,9 +69,9 @@ it('la baja revoca tokens, sesiones web, push y asignaciones, niega el acceso y 
 
     // Inicio de sesión denegado: API (token) y web (Fortify).
     reiniciarHttp();
-    ($this->loginApi)('equipo-gestor-1234567890')->assertForbidden()->assertJsonPath('error.codigo', 'usuario_bloqueado');
+    ($this->loginApi)('equipo-gestor-1234567890')->assertUnauthorized()->assertJsonPath('error.codigo', 'credenciales_invalidas');
     expect(iniciarSesionWeb($this, 'gestor@ejemplo.mx'))->toBeNull()
-        ->and(DB::table('bitacoras_auditoria')->where('accion', 'seguridad.autenticacion.denegada')->count())->toBe(1);
+        ->and(DB::table('bitacoras_auditoria')->where('accion', 'seguridad.autenticacion.denegada')->count())->toBe(2);
 });
 
 it('un token que sobreviviera a la baja es rechazado por el guard Sanctum (falla cerrado)', function () {

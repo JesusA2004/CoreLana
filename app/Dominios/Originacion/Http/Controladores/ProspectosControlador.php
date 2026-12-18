@@ -13,6 +13,7 @@ use App\Dominios\Originacion\Permisos;
 use App\Dominios\Personas\Modelos\Persona;
 use App\Dominios\Productos\Http\Solicitudes\DecimalCadena;
 use App\Dominios\Productos\Modelos\ProductoCrediticio;
+use App\Models\User;
 use App\Nucleo\Rendimiento\PrecargaUuids;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,7 +23,7 @@ final class ProspectosControlador extends ControladorOriginacion
 {
     public function index(Request $request): JsonResponse
     {
-        $this->autorizar($request, Permisos::PROSPECTO_VER);
+        $usuario = $this->autorizarConsulta($request, Permisos::PROSPECTO_VER);
         $f = $request->validate([
             'estado' => ['sometimes', Rule::enum(EstadoProspecto::class)],
             'origen' => ['sometimes', Rule::in(Catalogos::ORIGENES_PROSPECTO)],
@@ -36,6 +37,7 @@ final class ProspectosControlador extends ControladorOriginacion
             ->when(isset($f['asignado_a']), fn ($q) => $q->where('asignado_usuario_id', $this->idUsuario($f['asignado_a'], 'asignado_a')))
             ->when(isset($f['sucursal']), fn ($q) => $q->where('sucursal_id', $this->id(Sucursal::class, $f['sucursal'], 'sucursal')))
             ->orderByDesc('id');
+        $this->filtrarPorAlcance($q, $usuario, Permisos::PROSPECTO_VER, 'prospectos.sucursal_id', 'prospectos.nodo_id');
 
         $pagina = $q->cursorPaginate($this->porPagina($request));
 
@@ -44,9 +46,9 @@ final class ProspectosControlador extends ControladorOriginacion
 
     public function store(Request $request, GestionarProspectos $accion): JsonResponse
     {
-        $usuario = $this->autorizar($request, Permisos::PROSPECTO_CREAR);
         $v = $request->validate($this->reglas(true));
         $datos = $this->datos($v);
+        $usuario = $this->autorizarEnSucursal($request, Permisos::PROSPECTO_CREAR, $datos['sucursal_id'] ?? null, $datos['nodo_id'] ?? null);
 
         return $this->idempotente($request, 'originacion.prospecto.crear', $v, function () use ($accion, $datos, $usuario) {
             $p = $accion->crear($datos, $usuario);
@@ -57,14 +59,14 @@ final class ProspectosControlador extends ControladorOriginacion
 
     public function show(Request $request, Prospecto $prospecto): ProspectoRecurso
     {
-        $this->autorizar($request, Permisos::PROSPECTO_VER);
+        $this->autorizarProspecto($request, Permisos::PROSPECTO_VER, $prospecto);
 
         return new ProspectoRecurso($prospecto->load(['persona', 'cliente']));
     }
 
     public function update(Request $request, Prospecto $prospecto, GestionarProspectos $accion): ProspectoRecurso
     {
-        $usuario = $this->autorizar($request, Permisos::PROSPECTO_EDITAR);
+        $usuario = $this->autorizarProspecto($request, Permisos::PROSPECTO_EDITAR, $prospecto);
         $v = $request->validate($this->reglas(false) + ['estado' => ['sometimes', Rule::in([EstadoProspecto::Contactado->value, EstadoProspecto::Calificado->value])]]);
 
         return new ProspectoRecurso($accion->actualizar($prospecto, $this->datos($v) + array_intersect_key($v, ['estado' => 1]), $usuario));
@@ -72,7 +74,7 @@ final class ProspectosControlador extends ControladorOriginacion
 
     public function descartar(Request $request, Prospecto $prospecto, GestionarProspectos $accion): ProspectoRecurso
     {
-        $usuario = $this->autorizar($request, Permisos::PROSPECTO_DESCARTAR);
+        $usuario = $this->autorizarProspecto($request, Permisos::PROSPECTO_DESCARTAR, $prospecto);
         $v = $request->validate(['motivo' => ['required', 'string', 'min:3', 'max:300']]);
 
         return new ProspectoRecurso($accion->descartar($prospecto, $v['motivo'], $usuario));
@@ -80,7 +82,7 @@ final class ProspectosControlador extends ControladorOriginacion
 
     public function convertir(Request $request, Prospecto $prospecto, GestionarProspectos $accion): ProspectoRecurso
     {
-        $usuario = $this->autorizar($request, Permisos::PROSPECTO_CONVERTIR);
+        $usuario = $this->autorizarProspecto($request, Permisos::PROSPECTO_CONVERTIR, $prospecto);
         $v = $request->validate([
             'persona' => ['required_without:datos_persona', 'nullable', 'uuid'],
             'datos_persona' => ['required_without:persona', 'nullable', 'array'],
@@ -98,6 +100,11 @@ final class ProspectosControlador extends ControladorOriginacion
             'persona' => $v['datos_persona'] ?? null,
             'segmento' => $v['segmento'] ?? null,
         ], $usuario)->load(['persona', 'cliente']));
+    }
+
+    private function autorizarProspecto(Request $request, string $permiso, Prospecto $p): User
+    {
+        return $this->autorizarEnSucursal($request, $permiso, $p->sucursal_id === null ? null : (int) $p->sucursal_id, $p->nodo_id === null ? null : (int) $p->nodo_id);
     }
 
     /**

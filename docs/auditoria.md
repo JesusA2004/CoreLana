@@ -19,8 +19,10 @@ API en `app/Dominios/Auditoria/Http/Controladores/BitacoraControlador.php`, ruta
 | `auditoria.bitacora.exportar` | Reservado para la exportación asíncrona (ver abajo) |
 
 Siempre en la empresa del contexto (token). Las filas de plataforma (`empresa_id` NULL) no son visibles
-por esta API. El dominio Seguridad declaró antes `seguridad.bitacora.ver/exportar` sin endpoint; la API
-usa `auditoria.bitacora.*` y Seguridad puede retirar los suyos.
+por esta API. El dominio Seguridad declaró antes `seguridad.bitacora.ver/exportar` sin endpoint; **se retiraron**
+del catálogo. En una base ya sincronizada quedan como huérfanos (el sincronizador los reporta) y se
+borran, junto con sus asignaciones a roles (cascada de spatie), con
+`php artisan corelana:permisos:sincronizar --eliminar-huerfanos`.
 
 ## Endpoints (`/api/v1/auditoria`)
 

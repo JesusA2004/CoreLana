@@ -46,6 +46,7 @@ final class PresentadorPago
             'origen_offline_uuid' => $p->origen_offline_uuid,
             'referencia' => $p->referencia,
             'referencia_externa' => $p->referencia_externa,
+            'folio_ticket' => $p->folio_ticket,
             'observaciones' => $p->observaciones,
         ];
         if ($detalle) {
